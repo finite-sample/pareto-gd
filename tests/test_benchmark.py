@@ -23,7 +23,9 @@ def archive():
 
 def test_archive_design_and_targets():
     raw = archive()
-    assert raw.loc[raw.duplicated(), "dataset"].value_counts().to_dict() == {"pc4": 660}
+    assert raw.loc[raw.duplicated(), "dataset"].value_counts().to_dict() == {
+        "pc4": 660
+    }
     df = analyze.prepare_results(raw)
     assert df.groupby(["unit", "split"]).size().eq(33).all()
     assert len(df) == 81 * 2 * 10 * 33
@@ -40,7 +42,9 @@ def test_eligibility_and_common_pairs():
     assert best.fixed_anchor.count() == 156
     assert best.fixed_anchor.median() == pytest.approx(0.0217, abs=5e-5)
     assert len(best.dropna()) == 98
-    assert best.dropna().projected_gd.median() == pytest.approx(0.00572, abs=5e-6)
+    assert best.dropna().projected_gd.median() == pytest.approx(
+        0.00572, abs=5e-6
+    )
 
 
 def sample():
@@ -95,7 +99,9 @@ def test_paper_tables_regenerate(tmp_path):
     files = list(tmp_path.glob("*.tex"))
     assert len(files) == 7
     for output in files:
-        assert output.read_bytes() == (REPO / "tabs" / output.name).read_bytes()
+        assert (
+            output.read_bytes() == (REPO / "tabs" / output.name).read_bytes()
+        )
 
 
 def test_head_to_head_typesets(tmp_path):
@@ -125,12 +131,16 @@ def test_incumbent_accuracy_on_each_archived_split():
         "misses": 126,
         "unknown": 2,
     }
-    assert bounds.loc[bounds.status == "unknown", "unknown_splits"].to_dict() == {
+    assert bounds.loc[
+        bounds.status == "unknown", "unknown_splits"
+    ].to_dict() == {
         "mushroom::mlp": 5,
         "steel-plates-fault::mlp": 6,
     }
     ranks = analyze.compute_method_rankings(df)
-    common = ranks.pivot(index="unit", columns="method", values="best_nfr").dropna()
+    common = ranks.pivot(
+        index="unit", columns="method", values="best_nfr"
+    ).dropna()
     required = common.loc[bounds.status.reindex(common.index) == "misses"]
     assert len(required) == 62
     assert required.projected_gd.median() == pytest.approx(0.007303, abs=1e-6)

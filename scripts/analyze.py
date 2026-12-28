@@ -10,7 +10,7 @@ Reads raw CSV results and generates:
 
 Usage:
     python3 scripts/analyze.py tabs/results.csv
-    python3 scripts/analyze.py tabs/results.csv --tables-dir tabs --figures-dir figs
+    python3 scripts/analyze.py tabs/results.csv --tables-dir tabs
     python3 scripts/analyze.py tabs/results.csv --tables-only
     python3 scripts/analyze.py tabs/results.csv --figures-only
 
@@ -25,19 +25,21 @@ import numpy as np
 import pandas as pd
 from matplotlib.lines import Line2D
 
-plt.rcParams.update({
-    "font.family": "serif",
-    "font.size": 10,
-    "axes.labelsize": 11,
-    "axes.titlesize": 12,
-    "legend.fontsize": 9,
-    "xtick.labelsize": 9,
-    "ytick.labelsize": 9,
-    "figure.dpi": 150,
-    "savefig.dpi": 300,
-    "savefig.bbox": "tight",
-    "savefig.pad_inches": 0.05,
-})
+plt.rcParams.update(
+    {
+        "font.family": "serif",
+        "font.size": 10,
+        "axes.labelsize": 11,
+        "axes.titlesize": 12,
+        "legend.fontsize": 9,
+        "xtick.labelsize": 9,
+        "ytick.labelsize": 9,
+        "figure.dpi": 150,
+        "savefig.dpi": 300,
+        "savefig.bbox": "tight",
+        "savefig.pad_inches": 0.05,
+    }
+)
 
 METHOD_COLORS = {
     "baseline": "#1f77b4",
@@ -68,7 +70,7 @@ METHOD_LABELS = {
 
 
 def prepare_results(df: pd.DataFrame) -> pd.DataFrame:
-    """Collapse only exact repeat runs. Keep distinct model families separate."""
+    """Collapse exact repeats within each model family."""
     df = df.drop_duplicates().reset_index(drop=True)
     key = ["dataset", "model_type", "split", "method", "lambda", "target_nfr"]
     if df.empty or df[key[:4]].isna().any().any():
@@ -79,13 +81,19 @@ def prepare_results(df: pd.DataFrame) -> pd.DataFrame:
         if not df[metric].between(0, 1).all():
             raise ValueError(f"Invalid {metric}")
     df["unit"] = df["dataset"] + "::" + df["model_type"]
-    if df["unit"].nunique() != len(df[["dataset", "model_type"]].drop_duplicates()):
+    if df["unit"].nunique() != len(
+        df[["dataset", "model_type"]].drop_duplicates()
+    ):
         raise ValueError("Ambiguous dataset and model identifiers")
     constraints = df.method.isin(["projected_gd", "bcwi"])
-    penalties = df.method.isin(["fixed_anchor","confidence_drop","selective_distill"])
-    if (not df.method.isin(METHOD_LABELS).all()
-            or not df.target_nfr.notna().equals(constraints)
-            or not df["lambda"].notna().equals(penalties)):
+    penalties = df.method.isin(
+        ["fixed_anchor", "confidence_drop", "selective_distill"]
+    )
+    if (
+        not df.method.isin(METHOD_LABELS).all()
+        or not df.target_nfr.notna().equals(constraints)
+        or not df["lambda"].notna().equals(penalties)
+    ):
         raise ValueError("Invalid method or tuning parameter")
     # Equal total counts alone can hide a missing split plus an extra setting.
     counts = df.groupby(["unit", "split"]).size()
@@ -103,13 +111,15 @@ def compute_summary(df: pd.DataFrame) -> pd.DataFrame:
     """One row per dataset, model and setting, averaging across repetitions."""
     df = prepare_results(df)
     df["param"] = df["target_nfr"].fillna(df["lambda"])
-    summary = df.groupby(["unit", "method", "param"], dropna=False, as_index=False).agg(
+    summary = df.groupby(
+        ["unit", "method", "param"], dropna=False, as_index=False
+    ).agg(
         nfr_mean=("achieved_nfr", "mean"),
         nfr_std=("achieved_nfr", "std"),
         acc_mean=("accuracy", "mean"),
         acc_std=("accuracy", "std"),
     )
-    # Last-bit summation differences must not break ties in a strict comparison.
+    # Rounding error in the sums should not break ties.
     return summary.round({"nfr_mean": 12, "acc_mean": 12})
 
 
@@ -130,15 +140,23 @@ def compute_method_rankings(df: pd.DataFrame) -> pd.DataFrame:
     return best
 
 
-def is_dominated(point: tuple[float, float], other: tuple[float, float]) -> bool:
-    """Check if point is dominated by other (lower NFR, higher accuracy is better)."""
-    return other[0] <= point[0] and other[1] >= point[1] and (other[0] < point[0] or other[1] > point[1])
+def is_dominated(
+    point: tuple[float, float], other: tuple[float, float]
+) -> bool:
+    """Prefer lower NFR and higher accuracy, with at least one strict gain."""
+    return (
+        other[0] <= point[0]
+        and other[1] >= point[1]
+        and (other[0] < point[0] or other[1] > point[1])
+    )
 
 
-def compute_pareto_frontier(points: list[tuple[float, float, str]]) -> list[tuple[float, float, str]]:
+def compute_pareto_frontier(
+    points: list[tuple[float, float, str]],
+) -> list[tuple[float, float, str]]:
     """
     Return non-dominated points from a list of (nfr, accuracy, method) tuples.
-    A point is on the frontier if no other point has both lower NFR and higher accuracy.
+    A point is on the frontier if no other point dominates it.
     """
     frontier = []
     for i, (nfr_i, acc_i, method_i) in enumerate(points):
@@ -197,26 +215,38 @@ def compute_pareto_metrics(df: pd.DataFrame) -> dict:
 
             mdf = ddf[ddf["method"] == method]
             best_nfr = mdf["nfr_mean"].min()
-            best_acc_at_best_nfr = mdf.loc[mdf.nfr_mean == best_nfr, "acc_mean"].max()
+            best_acc_at_best_nfr = mdf.loc[
+                mdf.nfr_mean == best_nfr, "acc_mean"
+            ].max()
 
-            if ((mdf.nfr_mean < baseline_nfr) & (mdf.acc_mean > baseline_acc)).any():
+            if (
+                (mdf.nfr_mean < baseline_nfr) & (mdf.acc_mean > baseline_acc)
+            ).any():
                 free_wins[method] += 1
 
             acc_change = best_acc_at_best_nfr - baseline_acc
             if baseline_nfr > 0:
-                nfr_improvements[method].append((baseline_nfr - best_nfr) / baseline_nfr)
+                nfr_improvements[method].append(
+                    (baseline_nfr - best_nfr) / baseline_nfr
+                )
             acc_improvements[method].append(acc_change)
 
     return {
         "n_datasets": n_datasets,
         "frontier_membership": frontier_counts,
         "free_wins": free_wins,
-        "avg_nfr_improvement": {m: np.mean(v) if v else np.nan for m, v in nfr_improvements.items()},
-        "avg_acc_improvement": {m: np.mean(v) for m, v in acc_improvements.items()},
+        "avg_nfr_improvement": {
+            m: np.mean(v) if v else np.nan for m, v in nfr_improvements.items()
+        },
+        "avg_acc_improvement": {
+            m: np.mean(v) for m, v in acc_improvements.items()
+        },
     }
 
 
-def compute_hypervolume(df: pd.DataFrame, ref_nfr: float = 1.0, ref_acc: float = 0.0) -> dict[str, float]:
+def compute_hypervolume(
+    df: pd.DataFrame, ref_nfr: float = 1.0, ref_acc: float = 0.0
+) -> dict[str, float]:
     """
     Compute hypervolume indicator for each method across all datasets.
 
@@ -237,8 +267,14 @@ def compute_hypervolume(df: pd.DataFrame, ref_nfr: float = 1.0, ref_acc: float =
                 method_hvs[method] = []
 
             mdf = ddf[ddf["method"] == method]
-            points = [(row["nfr_mean"], row["acc_mean"]) for _, row in mdf.iterrows()]
-            points = [(nfr, acc) for nfr, acc in points if nfr < ref_nfr and acc > ref_acc]
+            points = [
+                (row["nfr_mean"], row["acc_mean"]) for _, row in mdf.iterrows()
+            ]
+            points = [
+                (nfr, acc)
+                for nfr, acc in points
+                if nfr < ref_nfr and acc > ref_acc
+            ]
 
             if not points:
                 method_hvs[method].append(0.0)
@@ -289,43 +325,81 @@ def plot_pareto(df: pd.DataFrame, dataset_name: str, outdir: Path) -> None:
                 zorder=5,
             )
         elif method in ["projected_gd", "bcwi"]:
-            summary = mdf.groupby("target_nfr").agg(
-                nfr_mean=("achieved_nfr", "mean"),
-                nfr_std=("achieved_nfr", "std"),
-                acc_mean=("accuracy", "mean"),
-                acc_std=("accuracy", "std"),
-            ).reset_index()
+            summary = (
+                mdf.groupby("target_nfr")
+                .agg(
+                    nfr_mean=("achieved_nfr", "mean"),
+                    nfr_std=("achieved_nfr", "std"),
+                    acc_mean=("accuracy", "mean"),
+                    acc_std=("accuracy", "std"),
+                )
+                .reset_index()
+            )
             summary = summary.sort_values("target_nfr")
             x = summary["nfr_mean"].to_numpy()
             y = 1 - summary["acc_mean"].to_numpy()
             xerr = np.nan_to_num(summary["nfr_std"].to_numpy())
             yerr = np.nan_to_num(summary["acc_std"].to_numpy())
 
-            ax.errorbar(x, y, xerr=xerr, yerr=yerr,
-                        fmt=METHOD_MARKERS.get(method, "o"),
-                        color=METHOD_COLORS.get(method, "gray"),
-                        markersize=10, label=METHOD_LABELS.get(method, method), capsize=3, alpha=0.8)
+            ax.errorbar(
+                x,
+                y,
+                xerr=xerr,
+                yerr=yerr,
+                fmt=METHOD_MARKERS.get(method, "o"),
+                color=METHOD_COLORS.get(method, "gray"),
+                markersize=10,
+                label=METHOD_LABELS.get(method, method),
+                capsize=3,
+                alpha=0.8,
+            )
             if len(x) > 1:
-                ax.plot(x, y, "-", color=METHOD_COLORS.get(method, "gray"), alpha=0.5, linewidth=2)
+                ax.plot(
+                    x,
+                    y,
+                    "-",
+                    color=METHOD_COLORS.get(method, "gray"),
+                    alpha=0.5,
+                    linewidth=2,
+                )
         else:
-            summary = mdf.groupby("lambda").agg(
-                nfr_mean=("achieved_nfr", "mean"),
-                nfr_std=("achieved_nfr", "std"),
-                acc_mean=("accuracy", "mean"),
-                acc_std=("accuracy", "std"),
-            ).reset_index()
+            summary = (
+                mdf.groupby("lambda")
+                .agg(
+                    nfr_mean=("achieved_nfr", "mean"),
+                    nfr_std=("achieved_nfr", "std"),
+                    acc_mean=("accuracy", "mean"),
+                    acc_std=("accuracy", "std"),
+                )
+                .reset_index()
+            )
             summary = summary.sort_values("lambda")
             x = summary["nfr_mean"].to_numpy()
             y = 1 - summary["acc_mean"].to_numpy()
             xerr = np.nan_to_num(summary["nfr_std"].to_numpy())
             yerr = np.nan_to_num(summary["acc_std"].to_numpy())
 
-            ax.errorbar(x, y, xerr=xerr, yerr=yerr,
-                        fmt=METHOD_MARKERS.get(method, "o"),
-                        color=METHOD_COLORS.get(method, "gray"),
-                        markersize=8, label=METHOD_LABELS.get(method, method), capsize=3, alpha=0.8)
+            ax.errorbar(
+                x,
+                y,
+                xerr=xerr,
+                yerr=yerr,
+                fmt=METHOD_MARKERS.get(method, "o"),
+                color=METHOD_COLORS.get(method, "gray"),
+                markersize=8,
+                label=METHOD_LABELS.get(method, method),
+                capsize=3,
+                alpha=0.8,
+            )
             if len(x) > 1:
-                ax.plot(x, y, "-", color=METHOD_COLORS.get(method, "gray"), alpha=0.5, linewidth=1.5)
+                ax.plot(
+                    x,
+                    y,
+                    "-",
+                    color=METHOD_COLORS.get(method, "gray"),
+                    alpha=0.5,
+                    linewidth=1.5,
+                )
 
     ax.set_xlabel("Negative Flip Rate (NFR)")
     ax.set_ylabel("Error Rate (1 - Accuracy)")
@@ -336,15 +410,26 @@ def plot_pareto(df: pd.DataFrame, dataset_name: str, outdir: Path) -> None:
 
     plt.tight_layout()
     outdir.mkdir(parents=True, exist_ok=True)
-    fig.savefig(outdir / f"{dataset_name.replace('::','_').replace('/','_')}_pareto.pdf", format="pdf")
+    fig.savefig(
+        outdir
+        / f"{dataset_name.replace('::', '_').replace('/', '_')}_pareto.pdf",
+        format="pdf",
+    )
     plt.close(fig)
 
 
 def plot_representative(df: pd.DataFrame, outdir: Path) -> None:
     """Plot 2x2 grid of representative datasets for manuscript Figure 1."""
-    datasets = ["adult::mlp", "heart-statlog::mlp", "diabetes::logreg", "wdbc::logreg"]
+    datasets = [
+        "adult::mlp",
+        "heart-statlog::mlp",
+        "diabetes::logreg",
+        "wdbc::logreg",
+    ]
     if not set(datasets).issubset(df["unit"]):
-        raise ValueError("The manuscript figure requires all four example pairs")
+        raise ValueError(
+            "The manuscript figure requires all four example pairs"
+        )
 
     fig, axes = plt.subplots(2, 2, figsize=(8.7, 6.8))
     summary = compute_summary(df)
@@ -375,7 +460,9 @@ def plot_representative(df: pd.DataFrame, outdir: Path) -> None:
     fig.legend(handles, labels, loc="upper center", ncol=3, frameon=False)
     fig.tight_layout(rect=(0, 0, 1, 0.92))
     outdir.mkdir(parents=True, exist_ok=True)
-    fig.savefig(outdir / "figure1_representative.pdf", metadata={"CreationDate": None})
+    fig.savefig(
+        outdir / "figure1_representative.pdf", metadata={"CreationDate": None}
+    )
     plt.close(fig)
 
 
@@ -400,32 +487,76 @@ def plot_all_datasets(df: pd.DataFrame, outdir: Path) -> None:
             if method == "baseline":
                 nfr_mean = mdf["achieved_nfr"].mean()
                 acc_mean = mdf["accuracy"].mean()
-                ax.scatter(nfr_mean, 1 - acc_mean,
-                           marker=METHOD_MARKERS.get(method, "o"),
-                           c=METHOD_COLORS.get(method, "gray"),
-                           s=80, zorder=5)
+                ax.scatter(
+                    nfr_mean,
+                    1 - acc_mean,
+                    marker=METHOD_MARKERS.get(method, "o"),
+                    c=METHOD_COLORS.get(method, "gray"),
+                    s=80,
+                    zorder=5,
+                )
             elif method in ["projected_gd", "bcwi"]:
-                summary = mdf.groupby("target_nfr").agg(
-                    nfr_mean=("achieved_nfr", "mean"),
-                    acc_mean=("accuracy", "mean"),
-                ).reset_index()
+                summary = (
+                    mdf.groupby("target_nfr")
+                    .agg(
+                        nfr_mean=("achieved_nfr", "mean"),
+                        acc_mean=("accuracy", "mean"),
+                    )
+                    .reset_index()
+                )
                 summary = summary.sort_values("target_nfr")
-                x, y = summary["nfr_mean"].to_numpy(), 1 - summary["acc_mean"].to_numpy()
-                ax.scatter(x, y, marker=METHOD_MARKERS.get(method, "o"),
-                           c=METHOD_COLORS.get(method, "gray"), s=50, alpha=0.8)
+                x, y = (
+                    summary["nfr_mean"].to_numpy(),
+                    1 - summary["acc_mean"].to_numpy(),
+                )
+                ax.scatter(
+                    x,
+                    y,
+                    marker=METHOD_MARKERS.get(method, "o"),
+                    c=METHOD_COLORS.get(method, "gray"),
+                    s=50,
+                    alpha=0.8,
+                )
                 if len(x) > 1:
-                    ax.plot(x, y, "-", color=METHOD_COLORS.get(method, "gray"), alpha=0.5, linewidth=1.5)
+                    ax.plot(
+                        x,
+                        y,
+                        "-",
+                        color=METHOD_COLORS.get(method, "gray"),
+                        alpha=0.5,
+                        linewidth=1.5,
+                    )
             else:
-                summary = mdf.groupby("lambda").agg(
-                    nfr_mean=("achieved_nfr", "mean"),
-                    acc_mean=("accuracy", "mean"),
-                ).reset_index()
+                summary = (
+                    mdf.groupby("lambda")
+                    .agg(
+                        nfr_mean=("achieved_nfr", "mean"),
+                        acc_mean=("accuracy", "mean"),
+                    )
+                    .reset_index()
+                )
                 summary = summary.sort_values("lambda")
-                x, y = summary["nfr_mean"].to_numpy(), 1 - summary["acc_mean"].to_numpy()
-                ax.scatter(x, y, marker=METHOD_MARKERS.get(method, "o"),
-                           c=METHOD_COLORS.get(method, "gray"), s=40, alpha=0.8)
+                x, y = (
+                    summary["nfr_mean"].to_numpy(),
+                    1 - summary["acc_mean"].to_numpy(),
+                )
+                ax.scatter(
+                    x,
+                    y,
+                    marker=METHOD_MARKERS.get(method, "o"),
+                    c=METHOD_COLORS.get(method, "gray"),
+                    s=40,
+                    alpha=0.8,
+                )
                 if len(x) > 1:
-                    ax.plot(x, y, "-", color=METHOD_COLORS.get(method, "gray"), alpha=0.5, linewidth=1)
+                    ax.plot(
+                        x,
+                        y,
+                        "-",
+                        color=METHOD_COLORS.get(method, "gray"),
+                        alpha=0.5,
+                        linewidth=1,
+                    )
 
         ax.set_xlabel("NFR")
         ax.set_ylabel("Error")
@@ -437,13 +568,23 @@ def plot_all_datasets(df: pd.DataFrame, outdir: Path) -> None:
         axes_flat[idx].set_visible(False)
 
     legend_elements = [
-        Line2D([0], [0], marker=METHOD_MARKERS[m], color="w",
-               markerfacecolor=METHOD_COLORS[m], markersize=10,
-               label=METHOD_LABELS.get(m, m))
+        Line2D(
+            [0],
+            [0],
+            marker=METHOD_MARKERS[m],
+            color="w",
+            markerfacecolor=METHOD_COLORS[m],
+            markersize=10,
+            label=METHOD_LABELS.get(m, m),
+        )
         for m in METHOD_COLORS
     ]
-    fig.legend(handles=legend_elements, loc="upper center", ncol=6,
-               bbox_to_anchor=(0.5, 1.02))
+    fig.legend(
+        handles=legend_elements,
+        loc="upper center",
+        ncol=6,
+        bbox_to_anchor=(0.5, 1.02),
+    )
 
     plt.tight_layout(rect=(0, 0, 1, 0.96))
     outdir.mkdir(parents=True, exist_ok=True)
@@ -462,7 +603,10 @@ def generate_pareto_table_latex(df: pd.DataFrame, outdir: Path) -> None:
     latex = []
     latex.append(r"\begin{table}[t]")
     latex.append(r"\centering")
-    latex.append(rf"\caption{{Pareto Frontier Membership ({n_datasets} dataset--model pairs)}}")
+    latex.append(
+        rf"\caption{{Pareto Frontier Membership ({n_datasets} "
+        rf"dataset--model pairs)}}"
+    )
     latex.append(r"\label{tab:pareto-frontier}")
     latex.append(r"\begin{tabular}{lcc}")
     latex.append(r"\toprule")
@@ -472,7 +616,9 @@ def generate_pareto_table_latex(df: pd.DataFrame, outdir: Path) -> None:
     for method, count in sorted_methods:
         rate = count / n_datasets
         label = METHOD_LABELS.get(method, method)
-        latex.append(rf"{label} & {count}/{n_datasets} & {100 * rate:.0f}\% \\")
+        latex.append(
+            rf"{label} & {count}/{n_datasets} & {100 * rate:.0f}\% \\"
+        )
 
     latex.append(r"\bottomrule")
     latex.append(r"\end{tabular}")
@@ -492,7 +638,11 @@ def generate_rankings_table_latex(df: pd.DataFrame, outdir: Path) -> None:
     latex = []
     latex.append(r"\begin{table}[t]")
     latex.append(r"\centering")
-    latex.append(rf"\caption{{Method rankings for {n_datasets} dataset--model pairs. Ties receive average ranks and all first-place ties count as wins.}}")
+    latex.append(
+        rf"\caption{{Method rankings for {n_datasets} "
+        rf"dataset--model pairs. Ties receive average ranks "
+        rf"and all first-place ties count as wins.}}"
+    )
     latex.append(r"\label{tab:rankings}")
     latex.append(r"\begin{tabular}{lcc}")
     latex.append(r"\toprule")
@@ -521,7 +671,10 @@ def generate_hypervolume_table_latex(df: pd.DataFrame, outdir: Path) -> None:
     latex = []
     latex.append(r"\begin{table}[t]")
     latex.append(r"\centering")
-    latex.append(rf"\caption{{Hypervolume Indicator ({n_datasets} dataset--model pairs)}}")
+    latex.append(
+        rf"\caption{{Hypervolume Indicator ({n_datasets} "
+        rf"dataset--model pairs)}}"
+    )
     latex.append(r"\label{tab:hypervolume}")
     latex.append(r"\begin{tabular}{lc}")
     latex.append(r"\toprule")
@@ -587,8 +740,8 @@ def compute_head_to_head(df: pd.DataFrame) -> pd.DataFrame:
             else:
                 w = wins[m1][m2]
                 t = ties[m1][m2]
-                l = n_datasets - w - t
-                row[m2] = f"{w}-{t}-{l}"
+                losses = n_datasets - w - t
+                row[m2] = f"{w}-{t}-{losses}"
         rows.append(row)
 
     return pd.DataFrame(rows)
@@ -598,8 +751,14 @@ def generate_head_to_head_latex(df: pd.DataFrame, outdir: Path) -> None:
     """Generate LaTeX table for head-to-head win rates."""
     rankings = compute_method_rankings(df)
     datasets = rankings["unit"].unique()
-    methods = ["projected_gd", "fixed_anchor", "selective_distill",
-               "confidence_drop", "bcwi", "baseline"]
+    methods = [
+        "projected_gd",
+        "fixed_anchor",
+        "selective_distill",
+        "confidence_drop",
+        "bcwi",
+        "baseline",
+    ]
     n_datasets = len(datasets)
 
     wins = {m: {n: 0 for n in methods} for m in methods}
@@ -627,7 +786,10 @@ def generate_head_to_head_latex(df: pd.DataFrame, outdir: Path) -> None:
     latex = []
     latex.append(r"\begin{table*}[t]")
     latex.append(r"\centering")
-    latex.append(rf"\caption{{Head-to-Head Wins ({n_datasets} dataset--model pairs): row method vs column method}}")
+    latex.append(
+        rf"\caption{{Head-to-Head Wins ({n_datasets} "
+        rf"dataset--model pairs): row method vs column method}}"
+    )
     latex.append(r"\label{tab:head-to-head}")
     latex.append(r"\resizebox{\linewidth}{!}{%")
 
@@ -680,15 +842,21 @@ def generate_summary_table_latex(df: pd.DataFrame, outdir: Path) -> None:
     latex = []
     latex.append(r"\begin{table*}[t]")
     latex.append(r"\centering")
-    latex.append(rf"\caption{{Benchmark summary for {n_datasets} dataset--model pairs. "
-                 r"$\Delta$NFR is the mean relative reduction from nonzero baselines. "
-                 r"$\Delta$Acc is the mean change in percentage points. "
-                 r"Both use the lowest-NFR setting. Equal ranks share first-place wins.}")
+    latex.append(
+        rf"\caption{{Benchmark summary for {n_datasets} dataset--model pairs. "
+        r"$\Delta$NFR is the mean relative reduction from nonzero baselines. "
+        r"$\Delta$Acc is the mean change in percentage points. "
+        r"Both use the lowest-NFR setting. "
+        r"Equal ranks share first-place wins.}"
+    )
     latex.append(r"\label{tab:summary}")
     latex.append(r"\resizebox{\linewidth}{!}{%")
     latex.append(r"\begin{tabular}{lccccccc}")
     latex.append(r"\toprule")
-    latex.append(r"Method & Frontier & Free Wins & $\Delta$NFR & $\Delta$Acc (pp) & Avg Rank & \#1 Wins & Hypervolume \\")
+    latex.append(
+        r"Method & Frontier & Free Wins & $\Delta$NFR & $\Delta$Acc (pp) & "
+        r"Avg Rank & \#1 Wins & Hypervolume \\"
+    )
     latex.append(r"\midrule")
 
     for method in methods_order:
@@ -701,11 +869,16 @@ def generate_summary_table_latex(df: pd.DataFrame, outdir: Path) -> None:
         wins = win_count.get(method, 0)
         hv = hypervolumes.get(method, 0)
 
-        nfr_str = rf"{100 * nfr_imp:+.0f}\%" if not np.isnan(nfr_imp) else "---"
+        nfr_str = (
+            rf"{100 * nfr_imp:+.0f}\%" if not np.isnan(nfr_imp) else "---"
+        )
         acc_str = f"{acc_imp*100:+.1f}" if not np.isnan(acc_imp) else "---"
         ar_str = f"{ar:.2f}" if not np.isnan(ar) else "---"
 
-        latex.append(rf"{label} & {fr}/{n_datasets} & {fw} & {nfr_str} & {acc_str} & {ar_str} & {wins} & {hv:.4f} \\")
+        latex.append(
+            rf"{label} & {fr}/{n_datasets} & {fw} & {nfr_str} & "
+            rf"{acc_str} & {ar_str} & {wins} & {hv:.4f} \\"
+        )
 
     latex.append(r"\bottomrule")
     latex.append(r"\end{tabular}")
@@ -724,16 +897,19 @@ def save_pareto_metrics_csv(df: pd.DataFrame, outdir: Path) -> None:
 
     rows = []
     for method in metrics["frontier_membership"].keys():
-        rows.append({
-            "method": method,
-            "frontier_appearances": metrics["frontier_membership"][method],
-            "frontier_rate": metrics["frontier_membership"][method] / n_datasets,
-            "free_wins": metrics["free_wins"][method],
-            "free_wins_rate": metrics["free_wins"][method] / n_datasets,
-            "avg_nfr_improvement": metrics["avg_nfr_improvement"][method],
-            "avg_acc_improvement": metrics["avg_acc_improvement"][method],
-            "avg_hypervolume": hypervolumes.get(method, 0.0),
-        })
+        rows.append(
+            {
+                "method": method,
+                "frontier_appearances": metrics["frontier_membership"][method],
+                "frontier_rate": metrics["frontier_membership"][method]
+                / n_datasets,
+                "free_wins": metrics["free_wins"][method],
+                "free_wins_rate": metrics["free_wins"][method] / n_datasets,
+                "avg_nfr_improvement": metrics["avg_nfr_improvement"][method],
+                "avg_acc_improvement": metrics["avg_acc_improvement"][method],
+                "avg_hypervolume": hypervolumes.get(method, 0.0),
+            }
+        )
 
     pareto_df = pd.DataFrame(rows)
     pareto_df = pareto_df.sort_values("frontier_rate", ascending=False)
@@ -753,7 +929,9 @@ def print_summary(df: pd.DataFrame) -> None:
     hypervolumes = compute_hypervolume(df)
 
     print("\n" + "=" * 70)
-    print(f"PARETO-BASED BENCHMARK SUMMARY ({n_datasets} dataset--model pairs)")
+    print(
+        f"PARETO-BASED BENCHMARK SUMMARY ({n_datasets} dataset--model pairs)"
+    )
     print("=" * 70)
 
     print("\n1. PARETO FRONTIER MEMBERSHIP (how often on the frontier)")
@@ -829,12 +1007,14 @@ def incumbent_comparison(df: pd.DataFrame) -> pd.DataFrame:
     # A perfect update can leave the old accuracy unidentified. Bound it
     # between zero and one so that all repetitions retain equal weight.
     baseline = df[df.method == "baseline"].groupby("unit").accuracy.mean()
-    bounds = pd.DataFrame({
-        "floor": (baseline.round(12) - 0.01).round(12),
-        "lower": split.fillna(0).groupby(level="unit").mean().round(12),
-        "upper": split.fillna(1).groupby(level="unit").mean().round(12),
-        "unknown_splits": split.isna().groupby(level="unit").sum(),
-    })
+    bounds = pd.DataFrame(
+        {
+            "floor": (baseline.round(12) - 0.01).round(12),
+            "lower": split.fillna(0).groupby(level="unit").mean().round(12),
+            "upper": split.fillna(1).groupby(level="unit").mean().round(12),
+            "unknown_splits": split.isna().groupby(level="unit").sum(),
+        }
+    )
     bounds["status"] = np.select(
         [bounds.lower >= bounds.floor, bounds.upper < bounds.floor],
         ["meets", "misses"],
@@ -855,8 +1035,10 @@ def write_matched_table(df: pd.DataFrame, outdir: Path) -> None:
     rows = [
         r"\begin{table}[!htb]",
         r"\centering",
-        r"\caption{Lowest test NFR at or above baseline accuracy minus one percentage point. "
-        f"Common covers the {len(common)} pairs where all six updates qualify. "
+        r"\caption{Lowest test NFR at or above "
+        r"baseline accuracy minus one percentage point. "
+        f"Common covers the {len(common)} pairs where "
+        f"all six updates qualify. "
         f"Required restricts these to the {len(required)} pairs where keeping "
         "the incumbent misses the accuracy floor.}",
         r"\label{tab:matched}",
@@ -870,7 +1052,8 @@ def write_matched_table(df: pd.DataFrame, outdir: Path) -> None:
         shared = f"{common[method].median():.4f}" if len(common) else "---"
         needed = f"{required[method].median():.4f}" if len(required) else "---"
         rows.append(
-            rf"{METHOD_LABELS[method]} & {col.count()}/{len(best)} & {median} & {shared} & {needed} \\"
+            rf"{METHOD_LABELS[method]} & {col.count()}/{len(best)} & "
+            rf"{median} & {shared} & {needed} \\"
         )
     rows.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}"])
     (outdir / "matched_accuracy.tex").write_text("\n".join(rows) + "\n")
@@ -892,38 +1075,71 @@ def write_matched_table(df: pd.DataFrame, outdir: Path) -> None:
     for method, tag in tags.items():
         if method not in best:
             continue
-        pairs[f"med{tag}"] = f"{best[method].median():.4f}" if best[method].count() else "---"
+        pairs[f"med{tag}"] = (
+            f"{best[method].median():.4f}" if best[method].count() else "---"
+        )
         for name, subset in [("common", common), ("required", required)]:
-            pairs[f"{name}{tag}"] = f"{subset[method].median():.4f}" if len(subset) else "---"
+            pairs[f"{name}{tag}"] = (
+                f"{subset[method].median():.4f}" if len(subset) else "---"
+            )
         pairs[f"eligible{tag}"] = int(best[method].count())
         pairs[f"front{tag}"] = metrics["frontier_membership"][method]
         pairs[f"free{tag}"] = metrics["free_wins"][method]
         zero = df[(df.method == method) & (df.target_nfr == 0)]
         if len(zero):
             pairs[f"noLoss{tag}"] = int(zero.achieved_nfr.eq(0).sum())
-            pairs[f"noChange{tag}"] = int((zero.achieved_nfr.eq(0) & zero.pfr.eq(0)).sum())
+            pairs[f"noChange{tag}"] = int(
+                (zero.achieved_nfr.eq(0) & zero.pfr.eq(0)).sum()
+            )
             pairs[f"zero{tag}"] = f"{100 * zero.achieved_nfr.eq(0).mean():.1f}"
     (outdir / "benchmark_numbers.tex").write_text(
-        "".join(rf"\newcommand{{\{name}}}{{{value}}}" + "\n" for name, value in pairs.items())
+        "".join(
+            rf"\newcommand{{\{name}}}{{{value}}}" + "\n"
+            for name, value in pairs.items()
+        )
     )
 
 
-
 def main():
-    parser = argparse.ArgumentParser(description="Analyze NFR experiment results")
-    parser.add_argument("input", nargs="+", type=Path, help="Input CSV with raw results")
+    parser = argparse.ArgumentParser(
+        description="Analyze NFR experiment results"
+    )
+    parser.add_argument(
+        "input", nargs="+", type=Path, help="Input CSV with raw results"
+    )
     script_dir = Path(__file__).parent
     repo_root = script_dir.parent
-    parser.add_argument("--tables-dir", type=Path, default=repo_root / "tabs", help="Output dir for tables")
-    parser.add_argument("--figures-dir", type=Path, default=repo_root / "figs", help="Output dir for figures")
-    parser.add_argument("--paper", action="store_true", help="Regenerate tables and only the manuscript figure")
-    parser.add_argument("--tables-only", action="store_true", help="Only generate LaTeX tables")
-    parser.add_argument("--figures-only", action="store_true", help="Only generate figures")
+    parser.add_argument(
+        "--tables-dir",
+        type=Path,
+        default=repo_root / "tabs",
+        help="Output dir for tables",
+    )
+    parser.add_argument(
+        "--figures-dir",
+        type=Path,
+        default=repo_root / "figs",
+        help="Output dir for figures",
+    )
+    parser.add_argument(
+        "--paper",
+        action="store_true",
+        help="Regenerate tables and only the manuscript figure",
+    )
+    parser.add_argument(
+        "--tables-only", action="store_true", help="Only generate LaTeX tables"
+    )
+    parser.add_argument(
+        "--figures-only", action="store_true", help="Only generate figures"
+    )
     args = parser.parse_args()
 
     print(f"Loading results from {args.input}")
     df = prepare_results(pd.concat([pd.read_csv(path) for path in args.input]))
-    print(f"{len(df):,} distinct evaluations across {df.unit.nunique()} dataset-model pairs")
+    print(
+        f"{len(df):,} distinct evaluations across "
+        f"{df.unit.nunique()} dataset-model pairs"
+    )
 
     tables_dir = args.tables_dir
     figures_dir = args.figures_dir
@@ -973,7 +1189,12 @@ def main():
         plot_all_datasets(df, figures_dir)
         print(f"  Saved: {figures_dir / 'all_datasets_pareto.pdf'}")
 
-        if {"adult::mlp","heart-statlog::mlp","diabetes::logreg","wdbc::logreg"}.issubset(df.unit):
+        if {
+            "adult::mlp",
+            "heart-statlog::mlp",
+            "diabetes::logreg",
+            "wdbc::logreg",
+        }.issubset(df.unit):
             plot_representative(df, figures_dir)
             print(f"  Saved: {figures_dir / 'figure1_representative.pdf'}")
 
