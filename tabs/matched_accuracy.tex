@@ -1,0 +1,17 @@
+\begin{table}[!htb]
+\centering
+\caption{Lowest test NFR within one percentage point of baseline accuracy. The last column restricts all methods to the same 98 eligible dataset--model pairs.}
+\label{tab:matched}
+\begin{tabular}{lccc}
+\toprule
+Method & Eligible & Median NFR & Common median \\
+\midrule
+Baseline (ERM) & 162/162 & 0.0380 & 0.0154 \\
+BCWI & 105/162 & 0.0085 & 0.0083 \\
+Confidence Drop & 156/162 & 0.0273 & 0.0123 \\
+Fixed Anchor & 156/162 & 0.0217 & 0.0106 \\
+Projected GD & 120/162 & 0.0084 & 0.0057 \\
+Selective Distill & 154/162 & 0.0226 & 0.0125 \\
+\bottomrule
+\end{tabular}
+\end{table}

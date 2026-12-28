@@ -15,10 +15,9 @@ Requires Python 3.12+
 
 import numpy as np
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 
-from metrics import EvalResult, FlipMetrics, compute_flips, evaluate
+from metrics import EvalResult, compute_flips, evaluate
 from models import MLP, LogReg, TrainConfig, create_model, interpolate_models, set_seed, train_erm
 
 

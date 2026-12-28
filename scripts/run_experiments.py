@@ -508,8 +508,8 @@ def run_benchmark(
 def main():
     parser = argparse.ArgumentParser(description="Benchmark: Run All Methods")
     parser.add_argument("--datasets", type=str, default=None, help="Comma-separated datasets (default: all)")
-    parser.add_argument("--cc18", action="store_true", help="Run on all CC18 binary classification datasets")
-    parser.add_argument("--cc18-all", action="store_true", help="Run on all CC18 datasets (binary + multiclass)")
+    parser.add_argument("--cc18", action="store_true", help="Run on all registered binary OpenML datasets")
+    parser.add_argument("--cc18-all", action="store_true", help="Run on all registered OpenML datasets")
     parser.add_argument("--model", type=str, choices=["mlp", "logreg"], default="mlp", help="Model type (default: mlp)")
     parser.add_argument("--n-splits", type=int, default=10, help="Number of splits per dataset")
     parser.add_argument("--epochs-baseline", type=int, default=50, help="Epochs for baseline methods")
@@ -521,10 +521,10 @@ def main():
 
     if args.cc18_all:
         dataset_names = list_cc18_all()
-        print(f"Running full CC18 benchmark: {len(dataset_names)} datasets (binary + multiclass)")
+        print(f"Running the OpenML benchmark: {len(dataset_names)} datasets (binary + multiclass)")
     elif args.cc18:
         dataset_names = list_cc18_binary()
-        print(f"Running CC18 binary benchmark: {len(dataset_names)} datasets")
+        print(f"Running the binary OpenML benchmark: {len(dataset_names)} datasets")
     elif args.datasets is not None:
         dataset_names = [d.strip() for d in args.datasets.split(",")]
     else:

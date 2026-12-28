@@ -48,7 +48,7 @@ CC18_BINARY_DATASETS = {
     "bank-marketing": 1461,
     "banknote-authentication": 1462,
     "bioresponse": 4134,
-    "blood-transfusion": 1464,
+    "blood-transfusion-service-center": 1464,
     "breast-w": 15,
     "churn": 40701,
     "climate-model-simulation-crashes": 40994,
@@ -60,7 +60,9 @@ CC18_BINARY_DATASETS = {
     "eeg-eye-state": 1471,
     "electricity": 151,
     "heart-c": 49,
-    "heart-h": 50,
+    # id 50 is tic-tac-toe, not heart-h (heart-h is 51 and is not in CC18).
+    # Results previously labeled "heart-h" were in fact tic-tac-toe.
+    "tic-tac-toe": 50,
     "heart-statlog": 53,
     "hepatitis": 55,
     "hill-valley": 1479,
@@ -104,7 +106,9 @@ CC18_MULTICLASS_DATASETS = {
     "gas-drift": 1476,
     "har": 1478,
     "japanesevowels": 375,
-    "kdd_ipums_la_97-small": 1049,
+    # 1049 is pc4; kdd_ipums_la_97-small is 993. The collision caused pc4 to be
+    # run twice and this dataset never to be run at all.
+    "kdd_ipums_la_97-small": 993,
     "ldpa": 1483,
     "letter": 6,
     "mfeat-factors": 12,

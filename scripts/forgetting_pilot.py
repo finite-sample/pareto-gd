@@ -37,11 +37,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import random
 from dataclasses import dataclass, asdict
 from pathlib import Path
-from typing import Dict, Tuple, Optional, List
+from typing import Tuple, Optional, List
 
 import numpy as np
 import pandas as pd
@@ -49,7 +48,6 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import accuracy_score
-from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
@@ -684,7 +682,6 @@ def run_policy_test(
 
     incumbent, _, _ = fit_baseline_epochs(x_old, y_old, x_anchor, y_anchor_old, epochs=20, seed=seed)
     incumbent_anchor_prob = predict_prob(incumbent, x_anchor)
-    incumbent_eval_prob = predict_prob(incumbent, x_eval)
 
     anchor_mask = ((incumbent_anchor_prob >= 0.5).astype(int) == y_anchor_old)
     anchor_keep_idx = anchor_idx[anchor_mask]

@@ -6,44 +6,27 @@
 
 **Solutions**: We compare six methods for preventing regression:
 - *Penalty-based*: add loss terms that discourage forgetting (confidence drop, fixed anchor, selective distillation)
-- *Constraint-based*: enforce hard limits on regression rate during or after training (projected gradient descent, BCWI)
+- *Constraint-based*: target a validation flip rate during or after training (projected gradient descent, BCWI)
 - *Baseline*: standard training with no regression prevention
 
-**Finding**: Constraint-based methods achieve larger NFR reductions than penalty-based methods. Projected GD appears on the Pareto frontier in 96% of datasets (78/81), achieving +80% NFR improvement over baseline with the best average rank (2.49). Benchmark: 81 OpenML-CC18 datasets × 2 models (MLP, logreg) × 10 splits = 54,120 training runs.
-
----
+**Finding**  Projected GD reaches a median negative flip rate (NFR) of 0.0084 within one percentage point of baseline accuracy. Fixed Anchor, the strongest penalty at this floor, reaches 0.0217. Coverage differs. Projected GD qualifies on 120 of 162 dataset–model pairs and Fixed Anchor on 156. At a target of zero, the test NFR is zero in 513 of 1,620 projected GD runs (31.7%) and 589 of 1,620 BCWI runs (36.4%).
 
 ## Results (81 datasets × 2 models)
 
-### Benchmark Summary
+NFR is the fraction of incumbent-correct test cases the candidate gets wrong. We average each setting across ten repetitions, separately for each dataset and model. At each method’s lowest NFR within one percentage point of baseline accuracy, the [matched comparison](tabs/matched_accuracy.tex) gives the following medians.
 
-| Method | Frontier | Free Wins | ΔNFR | ΔAcc | Avg Rank | #1 Wins | Hypervolume |
-|--------|----------|-----------|------|------|----------|---------|-------------|
-| Projected GD | 78/81 | 20 | +80% | -2.2% | 2.49 | 42 | 0.7835 |
-| BCWI | 46/81 | 5 | +73% | -2.9% | 3.83 | 10 | 0.7681 |
-| Fixed Anchor | 45/81 | 18 | +30% | -0.8% | 2.81 | 16 | 0.7550 |
-| Selective Distill | 33/81 | 37 | +24% | -0.1% | 3.12 | 11 | 0.7527 |
-| Confidence Drop | 18/81 | 37 | +8% | -0.1% | 3.96 | 1 | 0.7398 |
-| Baseline (ERM) | 10/81 | 0 | +0% | +0.0% | 4.78 | 1 | 0.7360 |
+| Method | Eligible pairs | Median NFR | Median on 98 common pairs |
+|---|---:|---:|---:|
+| Projected GD | 120/162 | 0.0084 | 0.0057 |
+| BCWI | 105/162 | 0.0085 | 0.0083 |
+| Fixed Anchor | 156/162 | 0.0217 | 0.0106 |
+| Selective Distill | 154/162 | 0.0226 | 0.0125 |
+| Confidence Drop | 156/162 | 0.0273 | 0.0123 |
+| Baseline (ERM) | 162/162 | 0.0380 | 0.0154 |
 
-### Pareto Frontier Membership (81 datasets)
+All six methods meet the floor on the 98 common pairs. The comparison uses test outcomes to select among seven settings per constraint method and six per penalty. It measures attainable performance in this sweep. Projected GD also starts from incumbent weights and trains for 100 epochs. Other candidates start from random weights and train for 50 epochs.
 
-| Method | Appearances | Rate |
-|--------|-------------|------|
-| Projected GD | 78/81 | 96% |
-| BCWI | 46/81 | 57% |
-| Fixed Anchor | 45/81 | 56% |
-| Selective Distill | 33/81 | 41% |
-| Confidence Drop | 18/81 | 22% |
-| Baseline (ERM) | 10/81 | 12% |
-
-**Key takeaways:**
-- **Projected GD** dominates: 96% Pareto frontier, 42 #1 wins, best avg rank (2.49)
-- **Constraint-based methods** achieve +73-80% NFR improvement over baseline
-- **Penalty methods** achieve more "free wins" (37 each for Selective Distill and Confidence Drop)
-- **Baseline** appears on frontier in only 12% of datasets, confirming regression is worth preventing
-
----
+Projected GD appears on the [Pareto frontier](tabs/pareto_frontier.tex) most often (143/162 pairs, 88%). A method qualifies if at least one setting is undominated on accuracy and NFR. Fixed Anchor most often improves both metrics over baseline (95/162 pairs). The [summary](tabs/summary.tex) gives relative NFR reductions where baseline NFR is positive (154 pairs) and accuracy changes in percentage points across all 162 pairs. Ties share average ranks and each first-place tie counts as a win.
 
 ## Methods
 
@@ -64,10 +47,10 @@ Distills candidate model to match incumbent's predictions (soft targets) on an a
 ### Constraint-Based
 
 **5. Projected Gradient Descent**
-Train with ERM, then project back to the NFR ≤ ε feasible region after each epoch. Projection via binary search for interpolation weight with incumbent.
+Train with ERM, then project back to the NFR ≤ ε feasible region after each epoch. Projection uses bisection toward the incumbent on the validation data. For neural networks this can skip a feasible interval.
 
 **6. Backwards Compatible Weight Interpolation (BCWI)**
-Post-hoc approach: train candidate freely via ERM, then find interpolation weight α such that `θ = α·θ_incumbent + (1-α)·θ_candidate` achieves target NFR.
+Post-hoc approach: train candidate freely via ERM, then find interpolation weight α such that `θ = α·θ_incumbent + (1-α)·θ_candidate` has the highest validation accuracy among the 101 grid points satisfying the target plus a tolerance of 0.001.
 
 ---
 
@@ -78,20 +61,19 @@ Model regression has real dollar costs. Consider a customer service operation:
 **Setup**:
 - 100,000 requests processed annually
 - ML model triages requests, with human review for errors
-- Cost per error: $50 (specialist time + correction overhead)
+- Cost per error of $50 (specialist time and correction overhead)
+- An additional $50 per newly wrong prediction for rework on previously resolved cases
 - Incumbent model accuracy: 85%
 
 **The Problem**: You train a new model with 87% accuracy—but it misclassifies 5% of examples the incumbent got right (NFR = 5%).
 
-| Model | Accuracy | NFR | Errors | Regression Cost | Total Annual Cost |
+| Model | Accuracy | NFR | Errors | Additional Rework Cost | Total Annual Cost |
 |-------|----------|-----|--------|-----------------|-------------------|
 | Incumbent | 85.0% | 0% | 15,000 | $0 | **$750,000** |
-| Candidate (raw) | 87.0% | 5% | 13,000 + 4,250 | $212,500 | **$862,500** |
-| Candidate + Projected GD | 86.5% | 0.5% | 13,500 + 425 | $21,250 | **$696,250** |
+| Candidate (raw) | 87.0% | 5% | 13,000 | $212,500 | **$862,500** |
+| Candidate + Projected GD | 86.5% | 0.5% | 13,500 | $21,250 | **$696,250** |
 
-**Key insight**: The raw candidate is *worse* despite higher accuracy. The 4,250 regressions (5% of 85,000 incumbent-correct examples) cost $212,500—exceeding the $100,000 saved from 2,000 fewer baseline errors.
-
-**With Projected GD**: Trading 0.5% accuracy for 0.5% NFR saves $166,250 annually. The constraint-based approach finds the optimal trade-off.
+The raw candidate makes 2,000 fewer errors, saving $100,000. Its 4,250 newly wrong predictions are already among its 13,000 errors. Only the assumed extra rework adds $212,500. Without it the candidate costs $650,000 annually. With it, the projected GD example saves $166,250 relative to the raw candidate. These are hypothetical costs and rates.
 
 ### Break-Even Analysis
 
@@ -103,7 +85,7 @@ Break-even NFR = (accuracy_gain × total_examples) / incumbent_correct
               = 2.35%
 ```
 
-Any NFR above 2.35% means the candidate costs more than it saves—regardless of its higher accuracy.
+This threshold assumes a two-point accuracy gain and equal error and rework costs. It changes when either assumption changes.
 
 ---
 
@@ -112,7 +94,7 @@ Any NFR above 2.35% means the candidate costs more than it saves—regardless of
 ### Prerequisites
 
 ```bash
-pip install numpy pandas scikit-learn matplotlib torch scipy openml
+pip install numpy pandas scikit-learn matplotlib torch scipy openml pytest
 ```
 
 ### Run a Quick Test
@@ -121,30 +103,22 @@ pip install numpy pandas scikit-learn matplotlib torch scipy openml
 python3 scripts/run_experiments.py --datasets diabetes --n-splits 1 --model mlp
 ```
 
-### Run Full CC18 Benchmark
+### Reproduce the manuscript
 
 ```bash
-python3 scripts/run_experiments.py --cc18-all --n-splits 10 --model mlp --outdir tabs/
+python3 scripts/analyze.py tabs/mlp/results.csv tabs/logreg/results.csv --paper
+(cd ms && latexmk -pdf forget.tex)
+python3 -m pytest -m "not network"
 ```
 
-This runs all 6 methods across 81 OpenML-CC18 datasets with 10 random splits each.
+The two files contain aggregate evaluation scores. OpenML ID 1049 was assigned to two names, so each file repeats 330 pc4 records. The analysis removes exact duplicates, rejects conflicting records, and checks that every pair has every split and setting. There are 53,460 distinct evaluations (81 datasets × 2 models × 10 repetitions × 33 settings). The separate 32-dataset pilot under `tabs/cc18_results/` uses different fits.
 
-### Analyze Results
+The archive contains 59 datasets from OpenML-CC18 and 22 others. ID 50 is tic-tac-toe. The corrected registry also includes ID 993 for kdd_ipums_la_97-small, which was absent from the original run. The historical `--cc18-all` flag now runs the full 82-dataset registry. Use separate output directories when retraining.
 
 ```bash
-python3 scripts/analyze.py tabs/results.csv
+python3 scripts/run_experiments.py --cc18-all --n-splits 10 --model mlp --outdir output/mlp
+python3 scripts/run_experiments.py --cc18-all --n-splits 10 --model logreg --outdir output/logreg
 ```
-
-Outputs:
-- `tabs/results.csv` - Raw results (method, dataset, split, model_type, metrics)
-- `tabs/summary.csv` - Aggregated statistics per method/dataset
-- `tabs/summary.tex` - LaTeX summary table
-- `tabs/pareto_frontier.tex` - LaTeX Pareto frontier table
-- `tabs/rankings.tex` - LaTeX rankings table
-- `figs/all_datasets_pareto.pdf` - Combined Pareto frontiers
-- `figs/figure1_representative.pdf` - Representative 2x2 figure
-
----
 
 ## Repository Structure
 
