@@ -1,5 +1,6 @@
 """The archive has repeated splits, two models and repeated pc4 records."""
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -95,6 +96,25 @@ def test_paper_tables_regenerate(tmp_path):
     assert len(files) == 7
     for output in files:
         assert output.read_bytes() == (REPO / "tabs" / output.name).read_bytes()
+
+
+def test_head_to_head_typesets(tmp_path):
+    # This standalone table is not included in the manuscript build.
+    analyze.generate_head_to_head_latex(sample(), tmp_path)
+    (tmp_path / "check.tex").write_text(
+        r"""\documentclass{article}
+\usepackage{booktabs,graphicx}
+\begin{document}
+\input{head_to_head.tex}
+\end{document}
+"""
+    )
+    subprocess.run(
+        ["pdflatex", "-halt-on-error", "-interaction=batchmode", "check.tex"],
+        cwd=tmp_path,
+        check=True,
+    )
+    assert "Overfull" not in (tmp_path / "check.log").read_text()
 
 
 def test_incumbent_accuracy_on_each_archived_split():

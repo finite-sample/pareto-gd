@@ -629,6 +629,7 @@ def generate_head_to_head_latex(df: pd.DataFrame, outdir: Path) -> None:
     latex.append(r"\centering")
     latex.append(rf"\caption{{Head-to-Head Wins ({n_datasets} dataset--model pairs): row method vs column method}}")
     latex.append(r"\label{tab:head-to-head}")
+    latex.append(r"\resizebox{\linewidth}{!}{%")
 
     col_spec = "l" + "c" * len(methods)
     latex.append(rf"\begin{{tabular}}{{{col_spec}}}")

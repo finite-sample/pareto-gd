@@ -109,6 +109,8 @@ python3 scripts/run_experiments.py --datasets diabetes --n-splits 1 --model mlp
 
 ### Reproduce the manuscript
 
+The manuscript and table tests require LaTeX with `latexmk`, `pdflatex`, `booktabs` and `graphicx`.
+
 ```bash
 python3 scripts/analyze.py tabs/mlp/results.csv tabs/logreg/results.csv --paper
 (cd ms && latexmk -pdf forget.tex)
