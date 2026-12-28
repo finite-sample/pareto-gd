@@ -803,29 +803,73 @@ def print_summary(df: pd.DataFrame) -> None:
     print("=" * 70)
 
 
+def incumbent_comparison(df: pd.DataFrame) -> pd.DataFrame:
+    """Bound incumbent accuracy separately for each dataset and model."""
+    df = prepare_results(df)
+    if "pfr" not in df or not df.pfr.between(0, 1).all():
+        raise ValueError("Positive flip rates must be present and in [0, 1]")
+
+    # a = pfr + incumbent * (1 - nfr - pfr). Use the most informative
+    # setting on each split, then check every other setting independently.
+    keys = ["unit", "split"]
+    slope = 1 - df.achieved_nfr - df.pfr
+    leverage = slope.abs()
+    idx = leverage.groupby([df.unit, df.split]).idxmax()
+    estimate = (df.accuracy - df.pfr) / slope.where(leverage > 1e-12)
+    split = df.loc[idx].assign(inc=estimate).set_index(keys).inc
+    if not split.dropna().between(-1e-12, 1 + 1e-12).all():
+        raise ValueError("Impossible incumbent accuracy")
+    split = split.clip(0, 1)
+    check = df.join(split, on=keys)
+    implied = check.pfr + slope * check.inc.fillna(0)
+    if not np.allclose(df.accuracy, implied, rtol=0, atol=1e-12):
+        raise ValueError("Inconsistent incumbent accuracy across settings")
+
+    # A perfect update can leave the old accuracy unidentified. Bound it
+    # between zero and one so that all repetitions retain equal weight.
+    baseline = df[df.method == "baseline"].groupby("unit").accuracy.mean()
+    bounds = pd.DataFrame({
+        "floor": (baseline.round(12) - 0.01).round(12),
+        "lower": split.fillna(0).groupby(level="unit").mean().round(12),
+        "upper": split.fillna(1).groupby(level="unit").mean().round(12),
+        "unknown_splits": split.isna().groupby(level="unit").sum(),
+    })
+    bounds["status"] = np.select(
+        [bounds.lower >= bounds.floor, bounds.upper < bounds.floor],
+        ["meets", "misses"],
+        default="unknown",
+    )
+    return bounds
+
+
 def write_matched_table(df: pd.DataFrame, outdir: Path) -> None:
     """Keep each method's coverage and the intersection visible."""
     best = compute_method_rankings(df).pivot(
         index="unit", columns="method", values="best_nfr"
     )
     common = best.dropna()
+    bounds = incumbent_comparison(df)
+    bounds.to_csv(outdir / "incumbent_accuracy.csv")
+    required = common.loc[bounds.status.reindex(common.index) == "misses"]
     rows = [
         r"\begin{table}[!htb]",
         r"\centering",
-        r"\caption{Lowest test NFR within one percentage point of baseline accuracy. "
-        r"The last column restricts all methods to the same "
-        f"{len(common)} eligible dataset--model pairs.}}",
+        r"\caption{Lowest test NFR at or above baseline accuracy minus one percentage point. "
+        f"Common covers the {len(common)} pairs where all six updates qualify. "
+        f"Required restricts these to the {len(required)} pairs where keeping "
+        "the incumbent misses the accuracy floor.}",
         r"\label{tab:matched}",
-        r"\begin{tabular}{lccc}",
+        r"\begin{tabular}{lcccc}",
         r"\toprule",
-        r"Method & Eligible & Median NFR & Common median \\",
+        r"Method & Eligible & Median NFR & Common & Required \\",
         r"\midrule",
     ]
     for method, col in best.items():
         median = f"{col.median():.4f}" if col.count() else "---"
         shared = f"{common[method].median():.4f}" if len(common) else "---"
+        needed = f"{required[method].median():.4f}" if len(required) else "---"
         rows.append(
-            rf"{METHOD_LABELS[method]} & {col.count()}/{len(best)} & {median} & {shared} \\"
+            rf"{METHOD_LABELS[method]} & {col.count()}/{len(best)} & {median} & {shared} & {needed} \\"
         )
     rows.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}"])
     (outdir / "matched_accuracy.tex").write_text("\n".join(rows) + "\n")
@@ -836,6 +880,11 @@ def write_matched_table(df: pd.DataFrame, outdir: Path) -> None:
         "nDatasets": df.dataset.nunique(),
         "nRecords": f"{len(df):,}".replace(",", "{,}"),
         "nCommon": len(common),
+        "nKeep": int(bounds.status.eq("meets").sum()),
+        "nMiss": int(bounds.status.eq("misses").sum()),
+        "nUnknown": int(bounds.status.eq("unknown").sum()),
+        "nUnknownSplits": int(bounds.unknown_splits.sum()),
+        "nRequired": len(required),
         "zeroBaseline": int((best.baseline == 0).sum()),
     }
     tags = {"projected_gd": "Pgd", "bcwi": "Bcwi", "fixed_anchor": "Anchor"}
@@ -843,11 +892,15 @@ def write_matched_table(df: pd.DataFrame, outdir: Path) -> None:
         if method not in best:
             continue
         pairs[f"med{tag}"] = f"{best[method].median():.4f}" if best[method].count() else "---"
+        for name, subset in [("common", common), ("required", required)]:
+            pairs[f"{name}{tag}"] = f"{subset[method].median():.4f}" if len(subset) else "---"
         pairs[f"eligible{tag}"] = int(best[method].count())
         pairs[f"front{tag}"] = metrics["frontier_membership"][method]
         pairs[f"free{tag}"] = metrics["free_wins"][method]
         zero = df[(df.method == method) & (df.target_nfr == 0)]
         if len(zero):
+            pairs[f"noLoss{tag}"] = int(zero.achieved_nfr.eq(0).sum())
+            pairs[f"noChange{tag}"] = int((zero.achieved_nfr.eq(0) & zero.pfr.eq(0)).sum())
             pairs[f"zero{tag}"] = f"{100 * zero.achieved_nfr.eq(0).mean():.1f}"
     (outdir / "benchmark_numbers.tex").write_text(
         "".join(rf"\newcommand{{\{name}}}{{{value}}}" + "\n" for name, value in pairs.items())

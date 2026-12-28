@@ -9,22 +9,26 @@
 - *Constraint-based*: target a validation flip rate during or after training (projected gradient descent, BCWI)
 - *Baseline*: standard training with no regression prevention
 
-**Finding**  Projected GD reaches a median negative flip rate (NFR) of 0.0084 within one percentage point of baseline accuracy. Fixed Anchor, the strongest penalty at this floor, reaches 0.0217. Coverage differs. Projected GD qualifies on 120 of 162 dataset–model pairs and Fixed Anchor on 156. At a target of zero, the test NFR is zero in 513 of 1,620 projected GD runs (31.7%) and 589 of 1,620 BCWI runs (36.4%).
+**Finding**  All six updates reach at least baseline accuracy minus one percentage point on the same 98 dataset–model pairs. On those pairs the median negative flip rate (NFR) is 0.0057 for projected GD, 0.0083 for BCWI and 0.0106 for Fixed Anchor. Keeping the incumbent already meets this accuracy floor on 34 of the 98 pairs with zero negative flips. On the 62 pairs where an update is required, the medians are 0.0073, 0.0110 and 0.0109, respectively. The remaining two pairs lack enough information to tell whether an update is required.
 
 ## Results (81 datasets × 2 models)
 
-NFR is the fraction of incumbent-correct test cases the candidate gets wrong. We average each setting across ten repetitions, separately for each dataset and model. At each method’s lowest NFR within one percentage point of baseline accuracy, the [matched comparison](tabs/matched_accuracy.tex) gives the following medians.
+NFR is the fraction of incumbent-correct test cases the candidate gets wrong. We average each setting across ten repetitions, separately for each dataset and model. The [matched comparison](tabs/matched_accuracy.tex) takes each method’s lowest NFR among settings meeting the floor. The baseline is a newly trained model. The incumbent is the old model.
 
-| Method | Eligible pairs | Median NFR | Median on 98 common pairs |
-|---|---:|---:|---:|
-| Projected GD | 120/162 | 0.0084 | 0.0057 |
-| BCWI | 105/162 | 0.0085 | 0.0083 |
-| Fixed Anchor | 156/162 | 0.0217 | 0.0106 |
-| Selective Distill | 154/162 | 0.0226 | 0.0125 |
-| Confidence Drop | 156/162 | 0.0273 | 0.0123 |
-| Baseline (ERM) | 162/162 | 0.0380 | 0.0154 |
+| Method | Eligible pairs | Median NFR | All 98 common pairs | 62 requiring an update |
+| :--- | ---: | ---: | ---: | ---: |
+| Projected GD | 120/162 | 0.0084 | 0.0057 | 0.0073 |
+| BCWI | 105/162 | 0.0085 | 0.0083 | 0.0110 |
+| Fixed Anchor | 156/162 | 0.0217 | 0.0106 | 0.0109 |
+| Selective Distill | 154/162 | 0.0226 | 0.0125 | 0.0139 |
+| Confidence Drop | 156/162 | 0.0273 | 0.0123 | 0.0123 |
+| Baseline (ERM) | 162/162 | 0.0380 | 0.0154 | 0.0149 |
 
-All six methods meet the floor on the 98 common pairs. The comparison uses test outcomes to select among seven settings per constraint method and six per penalty. It measures attainable performance in this sweep. Projected GD also starts from incumbent weights and trains for 100 epochs. Other candidates start from random weights and train for 50 epochs.
+Across all 162 pairs, the incumbent meets the floor on 34 and falls short on 126. We recover its accuracy from each split’s candidate accuracy and the fractions of correct and incorrect cases that switched status. Eleven splits on two pairs have perfect candidates at every setting. Their scores leave the old accuracy unknown. The analysis bounds those split accuracies between zero and one and writes the results to `incumbent_accuracy.csv`.
+
+At a target of zero, projected GD achieves zero test NFR in 513 of 1,620 runs (31.7%), and BCWI in 589 (36.4%). Of these, 138 projected GD runs and 332 BCWI runs corrected no incumbent errors. Zero negative flips alone cannot establish that an update helped.
+
+The comparison uses test outcomes to select among seven settings per constraint method and six per penalty. It measures attainable performance in this sweep. Projected GD also starts from incumbent weights and trains for 100 epochs. Other candidates start from random weights and train for 50 epochs.
 
 Projected GD appears on the [Pareto frontier](tabs/pareto_frontier.tex) most often (143/162 pairs, 88%). A method qualifies if at least one setting is undominated on accuracy and NFR. Fixed Anchor most often improves both metrics over baseline (95/162 pairs). The [summary](tabs/summary.tex) gives relative NFR reductions where baseline NFR is positive (154 pairs) and accuracy changes in percentage points across all 162 pairs. Ties share average ranks and each first-place tie counts as a win.
 
@@ -47,7 +51,7 @@ Distills candidate model to match incumbent's predictions (soft targets) on an a
 ### Constraint-Based
 
 **5. Projected Gradient Descent**
-Train with ERM, then project back to the NFR ≤ ε feasible region after each epoch. Projection uses bisection toward the incumbent on the validation data. For neural networks this can skip a feasible interval.
+Train with ERM. If validation NFR exceeds ε after an epoch, move toward the incumbent by bisection until the constraint holds. This searches along one line and need not give the nearest feasible model. For neural networks it can skip a feasible interval.
 
 **6. Backwards Compatible Weight Interpolation (BCWI)**
 Post-hoc approach: train candidate freely via ERM, then find interpolation weight α such that `θ = α·θ_incumbent + (1-α)·θ_candidate` has the highest validation accuracy among the 101 grid points satisfying the target plus a tolerance of 0.001.

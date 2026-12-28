@@ -150,7 +150,7 @@
 
 \input{../tabs/benchmark_numbers}
 \begin{abstract}
-During continued training, a machine-learning model can begin misclassifying examples it previously labeled correctly—a within-task instability often called model regression. While catastrophic forgetting across different tasks has been studied for decades, standard supervised objectives still optimize only average accuracy and ignore these per-example reversals, even though each flip can trigger costly downstream work in production pipelines that rely on stable behavior. We provide both theoretical and empirical analysis comparing six methods for preventing model regression: three penalty-based approaches (confidence drop, fixed anchor, selective distillation), two constraint-based approaches (projected gradient descent, backwards compatible weight interpolation), and a standard baseline. We give conditions for feasibility and monotonicity on a fixed sample and a bound for a direct penalty on the negative flip rate (NFR). Across \nDatasets{} OpenML datasets with MLP and logistic regression models, projected gradient descent appears on the Pareto frontier for \frontPgd{} of \nPairs{} dataset--model pairs. Its lowest median NFR within one percentage point of baseline accuracy is \medPgd{}, against \medAnchor{} for Fixed Anchor. The methods qualify on \eligiblePgd{} and \eligibleAnchor{} pairs, respectively. At a target of zero, projected GD achieves zero test flips in \zeroPgd\% of runs.
+During continued training, a machine-learning model can begin misclassifying examples it previously labeled correctly—a within-task instability often called model regression. While catastrophic forgetting across different tasks has been studied for decades, standard supervised objectives still optimize only average accuracy and ignore these per-example reversals, even though each flip can trigger costly downstream work in production pipelines that rely on stable behavior. We provide both theoretical and empirical analysis comparing six methods for preventing model regression: three penalty-based approaches (confidence drop, fixed anchor, selective distillation), two constraint-based approaches (projected gradient descent, backwards compatible weight interpolation), and a standard baseline. We give conditions for feasibility and monotonicity on a fixed sample and a bound for a direct penalty on the negative flip rate (NFR). Across \nDatasets{} OpenML datasets with MLP and logistic regression models, projected gradient descent appears on the Pareto frontier for \frontPgd{} of \nPairs{} dataset--model pairs. On the \nCommon{} pairs where all six updates reach at least baseline accuracy minus one percentage point, median NFR is \commonPgd{} for projected GD, \commonBcwi{} for BCWI and \commonAnchor{} for Fixed Anchor. Keeping the incumbent already meets the accuracy floor on \nKeep{} of these pairs. On the \nRequired{} pairs where it falls short, the corresponding medians are \requiredPgd{}, \requiredBcwi{} and \requiredAnchor{}.
 \end{abstract}
 
 \section{Introduction}\label{sec:intro}
@@ -523,7 +523,7 @@ where $p_{inc}(x_i)$ is the incumbent's predicted probability for binary outcome
 
 \subsection{Projected Gradient Descent}
 
-Projected GD takes a fundamentally different approach: instead of adding penalties, it enforces the NFR constraint directly. The algorithm initializes from the incumbent and, after each training epoch, projects back to the feasible region where NFR $\leq \varepsilon$:
+Projected GD enforces the NFR constraint directly. The algorithm initializes from the incumbent and, after each training epoch, moves back toward the incumbent if validation NFR exceeds $\varepsilon$. This search along a line need not give the nearest feasible model.
 
 \begin{algorithm}
 \caption{Projected Gradient Descent for NFR Constraint}
@@ -639,7 +639,9 @@ For rankings, we minimize NFR subject to mean accuracy at least baseline minus o
 \input{../tabs/rankings}
 \input{../tabs/matched_accuracy}
 
-Table~\ref{tab:summary} compares all \nPairs{} pairs. Projected GD appears on the frontier most often (Table~\ref{tab:pareto-frontier}) and has the best average rank (Table~\ref{tab:rankings}). The accuracy floor matters. Projected GD qualifies on \eligiblePgd{} pairs, BCWI on \eligibleBcwi{} and Fixed Anchor on \eligibleAnchor{}. Restricting all six methods to the \nCommon{} pairs where they qualify preserves their ordering by median NFR for these three methods (Table~\ref{tab:matched}).
+Table~\ref{tab:summary} compares all \nPairs{} pairs. Projected GD appears on the frontier most often (Table~\ref{tab:pareto-frontier}) and has the best average rank (Table~\ref{tab:rankings}). The accuracy floor matters. Projected GD qualifies on \eligiblePgd{} pairs, BCWI on \eligibleBcwi{} and Fixed Anchor on \eligibleAnchor{}. Table~\ref{tab:matched} compares the methods on the \nCommon{} pairs where all six qualify.
+
+Keeping the incumbent gives zero negative flips. Its accuracy meets the floor on \nKeep{} of \nPairs{} pairs and falls short on \nMiss{}. To recover incumbent accuracy $a$ on each split, let $p$ be the fraction of incumbent errors the candidate corrects. Candidate accuracy is $a(1-\mathrm{NFR})+(1-a)p$. We solve for $a$ and check the identity across all settings. On \nUnknownSplits{} splits every candidate is perfect with $p=1$. Bounding $a$ between zero and one on those splits leaves \nUnknown{} pairs unclassified. Of the \nCommon{} common pairs, \nRequired{} require an update to reach the floor.
 
 \begin{figure}[!htb]
 \centering
@@ -670,9 +672,9 @@ Fixed Anchor achieves the most free wins (\freeAnchor{}). A method with more set
 
 We have systematically compared six methods for preventing model regression: three penalty-based approaches (confidence drop, fixed anchor, selective distillation), two constraint-based approaches (projected gradient descent, backwards compatible weight interpolation), and a standard baseline.
 
-Within one percentage point of baseline accuracy, projected GD and BCWI reach median test NFRs of \medPgd{} and \medBcwi{}, respectively. Fixed Anchor has the lowest median among the penalties (\medAnchor{}) and meets the accuracy floor more often. These medians cover different sets of dataset--model pairs.
+On the \nRequired{} common pairs where the incumbent misses the accuracy floor, projected GD and BCWI reach median test NFRs of \requiredPgd{} and \requiredBcwi{}, respectively. Fixed Anchor reaches \requiredAnchor{} and meets the floor on more pairs overall.
 
-The validation budget does not guarantee the same performance on new examples. At a target of zero, projected GD records zero test flips in \zeroPgd\% of runs and BCWI in \zeroBcwi\%. Practitioners should check both the accuracy loss and the flip rate on independent data before adopting an update.
+The validation budget does not guarantee the same performance on new examples. At a target of zero, projected GD records zero negative test flips in \zeroPgd\% of runs and BCWI in \zeroBcwi\%. Of these, \noChangePgd{} of \noLossPgd{} projected GD runs and \noChangeBcwi{} of \noLossBcwi{} BCWI runs also correct no incumbent errors. Practitioners should check both the accuracy loss and the flip rate on independent data before adopting an update.
 
 \bibliographystyle{apalike}
 \bibliography{forget}

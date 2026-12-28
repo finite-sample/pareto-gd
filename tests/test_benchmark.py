@@ -95,3 +95,50 @@ def test_paper_tables_regenerate(tmp_path):
     assert len(files) == 7
     for output in files:
         assert output.read_bytes() == (REPO / "tabs" / output.name).read_bytes()
+
+
+def test_incumbent_accuracy_on_each_archived_split():
+    df = archive()
+    bounds = analyze.incumbent_comparison(df)
+    assert bounds.status.value_counts().to_dict() == {
+        "meets": 34,
+        "misses": 126,
+        "unknown": 2,
+    }
+    assert bounds.loc[bounds.status == "unknown", "unknown_splits"].to_dict() == {
+        "mushroom::mlp": 5,
+        "steel-plates-fault::mlp": 6,
+    }
+    ranks = analyze.compute_method_rankings(df)
+    common = ranks.pivot(index="unit", columns="method", values="best_nfr").dropna()
+    required = common.loc[bounds.status.reindex(common.index) == "misses"]
+    assert len(required) == 62
+    assert required.projected_gd.median() == pytest.approx(0.007303, abs=1e-6)
+
+
+def test_recover_incumbent_even_if_one_setting_is_uninformative():
+    # Of 100 cases the incumbent gets 80 right. The baseline loses eight
+    # of these and corrects nine others, leaving it at 81% accuracy.
+    df = sample().iloc[:3].copy()
+    df["accuracy"] = [0.81, 1.0, 0.8]
+    df["achieved_nfr"] = [0.1, 0.0, 0.0]
+    df["pfr"] = [9 / 20, 1.0, 0.0]
+    row = analyze.incumbent_comparison(df).iloc[0]
+    assert row.lower == row.upper == row.floor == 0.8
+    assert row.status == "meets"
+
+    df.loc[1, "accuracy"] = 0.99
+    with pytest.raises(ValueError, match="Inconsistent"):
+        analyze.incumbent_comparison(df)
+    with pytest.raises(ValueError, match="Positive flip"):
+        analyze.incumbent_comparison(df.drop(columns="pfr"))
+
+
+def test_unidentified_splits_still_count_toward_the_mean():
+    # One split with a perfect update contains no information on old accuracy.
+    x = sample().iloc[:1].assign(accuracy=0.5, achieved_nfr=0.0, pfr=0.0)
+    y = x.assign(split=1, accuracy=1.0, pfr=1.0)
+    row = analyze.incumbent_comparison(pd.concat([x, y])).iloc[0]
+    assert row.lower == 0.25
+    assert row.upper == 0.75
+    assert row.status == "unknown"

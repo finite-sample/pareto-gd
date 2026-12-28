@@ -1,17 +1,17 @@
 \begin{table}[!htb]
 \centering
-\caption{Lowest test NFR within one percentage point of baseline accuracy. The last column restricts all methods to the same 98 eligible dataset--model pairs.}
+\caption{Lowest test NFR at or above baseline accuracy minus one percentage point. Common covers the 98 pairs where all six updates qualify. Required restricts these to the 62 pairs where keeping the incumbent misses the accuracy floor.}
 \label{tab:matched}
-\begin{tabular}{lccc}
+\begin{tabular}{lcccc}
 \toprule
-Method & Eligible & Median NFR & Common median \\
+Method & Eligible & Median NFR & Common & Required \\
 \midrule
-Baseline (ERM) & 162/162 & 0.0380 & 0.0154 \\
-BCWI & 105/162 & 0.0085 & 0.0083 \\
-Confidence Drop & 156/162 & 0.0273 & 0.0123 \\
-Fixed Anchor & 156/162 & 0.0217 & 0.0106 \\
-Projected GD & 120/162 & 0.0084 & 0.0057 \\
-Selective Distill & 154/162 & 0.0226 & 0.0125 \\
+Baseline (ERM) & 162/162 & 0.0380 & 0.0154 & 0.0149 \\
+BCWI & 105/162 & 0.0085 & 0.0083 & 0.0110 \\
+Confidence Drop & 156/162 & 0.0273 & 0.0123 & 0.0123 \\
+Fixed Anchor & 156/162 & 0.0217 & 0.0106 & 0.0109 \\
+Projected GD & 120/162 & 0.0084 & 0.0057 & 0.0073 \\
+Selective Distill & 154/162 & 0.0226 & 0.0125 & 0.0139 \\
 \bottomrule
 \end{tabular}
 \end{table}
