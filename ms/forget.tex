@@ -8,7 +8,8 @@
 			pdfstartview={XYZ null null 1.00},
 			pdfpagemode=UseNone,
 			citecolor={black},
-			pdftitle={blacklight}]{hyperref}
+			hyperfootnotes=false,
+            pdftitle={(Don't) Forget About It: Forgetting-Penalized Supervised Learning}]{hyperref}
 
 %\newcites{SI}{SI References}
 \usepackage{natbib}
@@ -136,25 +137,27 @@
   \input{#1-chars.sum} characters (not including spaces)%
 }
 
-\title{(Don't) Forget About It: Forgetting-Penalized Supervised Learning\thanks{\href{https://github.com/finite-sample/mw-calibration}{https://github.com/finite-sample/pareto-gd}.}}
+\title{(Don't) Forget About It: Forgetting-Penalized Supervised Learning\thanks{\href{https://github.com/finite-sample/pareto-gd}{https://github.com/finite-sample/pareto-gd}.}}
 
 \author{Gaurav Sood\thanks{Gaurav can be reached at \href{mailto:gsood07@gmail.com}{\footnotesize{\texttt{gsood07@gmail.com}}}}\vspace{.5cm}}
 
 \date{\today}
 
+\setlength{\emergencystretch}{2em}
 \begin{document}
 
 \maketitle
 
+\input{../tabs/benchmark_numbers}
 \begin{abstract}
-During continued training, a machine-learning model can begin misclassifying examples it previously labeled correctly—a within-task instability often called model regression. While catastrophic forgetting across different tasks has been studied for decades, standard supervised objectives still optimize only average accuracy and ignore these per-example reversals, even though each flip can trigger costly downstream work in production pipelines that rely on stable behavior. We provide both theoretical and empirical analysis comparing six methods for preventing model regression: three penalty-based approaches (confidence drop, fixed anchor, selective distillation), two constraint-based approaches (projected gradient descent, backwards compatible weight interpolation), and a standard baseline. Our theoretical contributions include: (1) a feasibility guarantee showing BCWI always finds a valid solution, (2) a proof that projected GD explores a strictly larger region of weight space than BCWI, (3) a construction demonstrating that penalty methods cannot guarantee constraint satisfaction for finite penalty strength, and (4) a monotonicity result justifying binary search for the projection step. In comprehensive experiments across 81 OpenML-CC18 datasets (binary and multiclass) with MLP and logistic regression models (10 random splits each, 54,120 total training runs), we find that constraint-based methods vastly outperform penalty-based methods. Projected gradient descent appears on the Pareto frontier in 96\% of datasets compared to 12\% for baseline. These findings establish that training-time NFR constraints are more effective than penalty-based regularization for preventing model regression.
+During continued training, a machine-learning model can begin misclassifying examples it previously labeled correctly—a within-task instability often called model regression. While catastrophic forgetting across different tasks has been studied for decades, standard supervised objectives still optimize only average accuracy and ignore these per-example reversals, even though each flip can trigger costly downstream work in production pipelines that rely on stable behavior. We provide both theoretical and empirical analysis comparing six methods for preventing model regression: three penalty-based approaches (confidence drop, fixed anchor, selective distillation), two constraint-based approaches (projected gradient descent, backwards compatible weight interpolation), and a standard baseline. We give conditions for feasibility and monotonicity on a fixed sample and a bound for a direct penalty on the negative flip rate (NFR). Across \nDatasets{} OpenML datasets with MLP and logistic regression models, projected gradient descent appears on the Pareto frontier for \frontPgd{} of \nPairs{} dataset--model pairs. On the \nCommon{} pairs where all six updates reach at least baseline accuracy minus one percentage point, median NFR is \commonPgd{} for projected GD, \commonBcwi{} for BCWI and \commonAnchor{} for Fixed Anchor. Keeping the incumbent already meets the accuracy floor on \nKeep{} of these pairs. On the \nRequired{} pairs where it falls short, the corresponding medians are \requiredPgd{}, \requiredBcwi{} and \requiredAnchor{}.
 \end{abstract}
 
 \section{Introduction}\label{sec:intro}
 
 Machine‑learning models deployed in production are routinely retrained or fine‑tuned as new data arrive.  Although these updates generally \emph{improve} overall accuracy, they can sometimes cause the same model to misclassify examples it previously labeled correctly.  We refer to each such reversal as \emph{model regression}.  This phenomenon resembles catastrophic forgetting \citep{french1999catastrophic} but occurs \emph{within a single supervised task}, rather than across clearly separated tasks in continual‑learning benchmarks.  While catastrophic forgetting has inspired a rich body of work in multi‑task settings \citep{kirkpatrick2017overcoming, zenke2017continual}, the practical consequences of model regression in production pipelines have received far less attention.
 
-Model regression is more than a statistical curiosity: in human‑in‑the‑loop systems it incurs operational costs.  When performance drops for a specific subgroup, organizations must reallocate domain specialists, launch retraining programs, or absorb higher error‑handling expenses.  Section~\ref{sec:staffing} quantifies these costs through a staffing‑optimization case study and shows that even modest regressions can erase the financial gains of an accuracy update.
+Model regression is more than a statistical curiosity: in human‑in‑the‑loop systems it incurs operational costs.  When performance drops for a specific subgroup, organizations must reallocate domain specialists, launch retraining programs, or absorb higher error‑handling expenses.  Section~\ref{sec:staffing} illustrates how regressions can erase the financial gains of an accuracy update.
 
 Standard supervised learning objectives minimize average loss and provide no incentive to preserve correctness on \emph{known‑good} examples.  Consequently, training dynamics may sacrifice stability for small aggregate improvements, exposing production systems to disruptive swings in behavior.
 
@@ -171,9 +174,9 @@ In this paper, we compare six methods for preventing model regression:
 Our contributions are fourfold:
 \begin{enumerate}
 \item We formalize \emph{model regression} and provide an economic framework that links per‑example reversals to real operational costs.
-\item We provide theoretical foundations for constraint-based methods, proving: BCWI feasibility guarantees (Theorem~\ref{thm:bcwi-feasibility}), that projected GD explores a strictly larger region than BCWI (Theorem~\ref{thm:pgd-region}), that penalty methods cannot guarantee constraint satisfaction (Theorem~\ref{thm:penalty-infeasible}), and NFR monotonicity under interpolation (Theorem~\ref{thm:nfr-monotonic}).
+\item We examine feasibility on a fixed sample, the interpolation paths available to each method, finite penalties, and monotonicity for linear models.
 \item We systematically compare six methods spanning penalty-based, constraint-based, and post-hoc approaches.
-\item In comprehensive experiments across 81 OpenML-CC18 datasets (binary and multiclass) with 2 model types (MLP, logistic regression) and 10 splits each (54,120 training runs), we demonstrate that constraint-based methods (projected GD, BCWI) substantially outperform penalty-based methods.
+\item We compare the attainable NFR and accuracy of each method on \nPairs{} dataset--model pairs, including how often validation targets hold on test data.
 \end{enumerate}
 
 % =============================================================================
@@ -218,7 +221,7 @@ This business case provides clear economic justification for forgetting-penalize
 
 The penalty-based objective becomes:
 \begin{equation}
-\mathcal{L}_{economic}(\theta) = \mathcal{L}_{std}(\theta) + \lambda_{econ} \sum_{k=1}^K \max(0, \ell_k(M_A) - \ell_k(M_\theta))
+\mathcal{L}_{economic}(\theta) = \mathcal{L}_{std}(\theta) + \lambda_{econ} \sum_{k=1}^K \max(0, \ell_k(M_\theta) - \ell_k(M_A))
 \end{equation}
 
 where $\ell_k(M)$ represents the loss of model $M$ on category $k$, and the penalty term discourages performance decreases on any category.
@@ -277,30 +280,24 @@ memory and computation.
 Progressive networks \citep{rusu2016progressive} and related approaches allocate new capacity for
 each task, sidestepping interference but sacrificing parameter efficiency.
 
-Our work differs in scope: we remain within \emph{one} supervised task and operate at the \emph{output level}, tracking only one bit per example and requiring no task boundaries or replay.
+Our work differs in scope: we remain within \emph{one} supervised task and operate at the \emph{output level}, using incumbent predictions or prior losses without requiring task boundaries.
 
 \subsection{Multi-objective and Pareto-optimal training}
 Multi-task learning can be cast as a multi-objective problem in which each task loss is an independent objective. \citet{lin2019pareto} solve a set of constrained sub-problems in parallel to approximate the Pareto front, producing a spectrum of accuracy–fairness (or other) trade-offs that users can select
 post-training. \citet{navon2021learning} go further, training a hypernetwork that maps a preference vector to weights, thus generating the entire Pareto front in a single run.
 
-These methods aim to \emph{offer choices} along a frontier of trade-offs.
-In contrast, our penalties pursue a single, conservative update: they bias SGD toward changes that improve—or at least do not worsen—every example's loss.
-The goal is operational stability, not exploration of a full trade-off surface, making our approach better suited to production pipelines that value consistency on known-good cases.
+Here the two criteria are accuracy and regression on the same task.
 
-\subsection{Summary}
-Prior work either analyzes example-level forgetting after training,
-protects entire tasks via parameter or rehearsal methods, or explores Pareto
-trade-offs across tasks.
-
-Our contribution is orthogonal: a lightweight, example-level regularizer that prevents within-task regression \emph{during} training and aligns directly with operational cost constraints in real-world deployments.
+\subsection{Model updates}
+\citet{yan2021positive} study negative flips and propose positive-congruent training. \citet{schumann2024backward} interpolate between the old and new weights after training. Our comparison measures the attainable reduction in negative flips, the accompanying accuracy change, and how often a validation target holds on the test set.
 
 \section{Theory}\label{sec:theory}
 
-In this section, we provide formal theoretical results comparing constraint-based and penalty-based approaches to preventing model regression. Our main contributions are: (1) a feasibility guarantee for BCWI, (2) a proof that projected GD explores a strictly larger region than BCWI, (3) a construction showing penalty methods cannot guarantee constraint satisfaction, and (4) a monotonicity result that justifies binary search for projection.
+We examine feasibility on a fixed sample, the interpolation segments available to each method, direct penalties on NFR and monotonicity for linear models.
 
 \subsection{Notation and Setup}
 
-Let $\mathcal{D} = \{(x_i, y_i)\}_{i=1}^n$ be a dataset with $x_i \in \mathbb{R}^d$ and $y_i \in \{0,1\}$. Let $f_\theta: \mathbb{R}^d \to [0,1]$ denote a model parameterized by $\theta \in \Theta \subseteq \mathbb{R}^p$, and let $\hat{y}_\theta(x) = \mathbb{I}[f_\theta(x) > 0.5]$ be the predicted class.
+Let $\mathcal{D} = \{(x_i, y_i)\}_{i=1}^n$ be a dataset with $x_i \in \mathbb{R}^d$ and $y_i \in \{0,1\}$. Let $f_\theta: \mathbb{R}^d \to [0,1]$ denote a model parameterized by $\theta \in \Theta \subseteq \mathbb{R}^p$, and let $\hat{y}_\theta(x) = \mathbf{1}[f_\theta(x) \geq 0.5]$ be the predicted class.
 
 Given an \emph{incumbent} model $\theta_{\mathrm{inc}}$ and a \emph{candidate} model $\theta_{\mathrm{cand}}$, we define:
 
@@ -312,11 +309,11 @@ Given an \emph{incumbent} model $\theta_{\mathrm{inc}}$ and a \emph{candidate} m
 \]
 \end{itemize}
 
-The NFR measures the fraction of examples that the incumbent classifies correctly but the candidate misclassifies.
+The denominator is the number of examples the incumbent classifies correctly. We assume that number is positive. The benchmark code records zero when the denominator is empty. The archived scores do not distinguish this case from zero observed flips.
 
 \subsection{BCWI Feasibility Guarantee}
 
-We first establish that backwards compatible weight interpolation (BCWI) always succeeds in finding a feasible model.
+We first establish feasibility on the interpolation segment.
 
 \begin{theorem}[BCWI Feasibility]\label{thm:bcwi-feasibility}
 Let $\theta_{\mathrm{inc}}$ be an incumbent model and $\theta_{\mathrm{cand}}$ be a candidate model. Define the interpolated model $\theta(\alpha) = \alpha \cdot \theta_{\mathrm{inc}} + (1-\alpha) \cdot \theta_{\mathrm{cand}}$ for $\alpha \in [0,1]$. Then for any target $\varepsilon \geq 0$, there exists $\alpha^* \in [0,1]$ such that $\mathrm{NFR}(\theta(\alpha^*)) \leq \varepsilon$.
@@ -334,58 +331,36 @@ Since $n(1) = 0 \leq \varepsilon$ for any $\varepsilon \geq 0$, we can always ch
 \end{proof}
 
 \begin{corollary}
-BCWI always succeeds in finding a feasible model. The worst case is $\alpha^* = 1$ (pure incumbent), which achieves $\mathrm{NFR} = 0$ but provides no accuracy improvement.
+The BCWI segment always contains a feasible model. The worst case is $\alpha^* = 1$ (pure incumbent), which achieves $\mathrm{NFR} = 0$ but provides no accuracy improvement.
 \end{corollary}
 
-\subsection{Projected GD Explores a Larger Region}
+\subsection{Interpolation paths}
 
-We now show that projected gradient descent can reach models that BCWI cannot.
-
-\begin{theorem}[Projected GD Explores Strictly Larger Region]\label{thm:pgd-region}
-Let $R_{\mathrm{BCWI}} = \{\theta(\alpha) : \alpha \in [0,1]\}$ be the reachable set for BCWI, where $\theta(\alpha) = \alpha \cdot \theta_{\mathrm{inc}} + (1-\alpha) \cdot \theta_{\mathrm{cand}}$.
-
-Let $R_{\mathrm{PGD}} = \bigcup_{t \geq 0} L_t$ where $L_t = \{\alpha \cdot \theta_{\mathrm{inc}} + (1-\alpha) \cdot \theta_t : \alpha \in [0,1]\}$ and $\theta_t$ is the (unprojected) model at epoch $t$ of gradient descent initialized from $\theta_{\mathrm{inc}}$.
-
-Then $R_{\mathrm{BCWI}} \subseteq R_{\mathrm{PGD}}$, and $R_{\mathrm{BCWI}} \subset R_{\mathrm{PGD}}$ strictly whenever $\theta_t \notin R_{\mathrm{BCWI}}$ for some $t$.
-\end{theorem}
-
+BCWI searches the segment between the incumbent and one candidate. Projected GD can search a different segment after each epoch.
+\begin{proposition}[Interpolation segments]\label{thm:pgd-region}
+Write $L_t$ for the segment from the incumbent to the unprojected update at epoch $t$. If one of these updates equals the BCWI candidate, the union $\bigcup_t L_t$ contains the BCWI segment. The inclusion is strict if another update lies outside that segment.
+\end{proposition}
 \begin{proof}
-\textbf{Part 1: $R_{\mathrm{BCWI}} \subseteq R_{\mathrm{PGD}}$.}
-
-BCWI uses $\theta_{\mathrm{cand}} = \theta_T$ (the final ERM model). Thus:
-\[
-R_{\mathrm{BCWI}} = L_T \subseteq \bigcup_{t \geq 0} L_t = R_{\mathrm{PGD}}
-\]
-
-\textbf{Part 2: Strict inclusion when gradient trajectory is non-trivial.}
-
-At epoch $t < T$, gradient descent has not converged, so generically $\theta_t \neq \theta_T$. The line segment $L_t$ from $\theta_{\mathrm{inc}}$ to $\theta_t$ differs from $L_T$ unless $\theta_t$ lies on the line through $\theta_{\mathrm{inc}}$ and $\theta_T$.
-
-Specifically, if $\theta_t \notin R_{\mathrm{BCWI}}$, then $L_t \not\subseteq R_{\mathrm{BCWI}}$, implying $R_{\mathrm{BCWI}} \subset R_{\mathrm{PGD}}$ strictly.
-
-Since gradient descent follows the negative loss gradient, and the loss landscape is generically non-linear, the trajectory $\{\theta_t\}_{t \geq 0}$ is not a straight line from $\theta_{\mathrm{inc}}$ to $\theta_T$ except in degenerate cases. Therefore, projected GD explores a ``cone'' from $\theta_{\mathrm{inc}}$ rather than just the single line segment that BCWI explores.
+One segment is the BCWI segment and the other contains a point outside it.
 \end{proof}
-
-\begin{remark}
-This theorem explains why projected GD can find better accuracy-NFR trade-offs than BCWI: it searches over a richer set of models by considering intermediate gradient descent iterates.
-\end{remark}
+The premise need not hold for two separate training runs. Nor does projected GD evaluate every point on each segment. The geometry alone gives no ordering of the two methods' accuracy or NFR.
 
 \subsection{Penalty Methods Cannot Guarantee Feasibility}
 
-We now show that penalty-based methods cannot guarantee constraint satisfaction for any finite penalty strength.
+No fixed finite penalty strength guarantees constraint satisfaction uniformly across the following class of problems.
 
 \begin{theorem}[Penalty Infeasibility]\label{thm:penalty-infeasible}
 Consider the penalty formulation:
 \[
 \min_\theta \mathcal{L}(\theta) + \lambda \cdot \max(0, \mathrm{NFR}(\theta) - \varepsilon)
 \]
-For any finite $\lambda > 0$, there exist problem instances where the minimizer $\theta^*$ satisfies $\mathrm{NFR}(\theta^*) > \varepsilon$.
+For any fixed $0 \leq \varepsilon < 1$ and finite $\lambda > 0$, there exist problem instances where the minimizer $\theta^*$ satisfies $\mathrm{NFR}(\theta^*) > \varepsilon$.
 \end{theorem}
 
 \begin{proof}
 We construct an adversarial instance. Consider a loss landscape with the following properties:
 \begin{enumerate}
-\item The global minimum of $\mathcal{L}$ is at $\theta^*$ with $\mathcal{L}(\theta^*) = 0$ and $\mathrm{NFR}(\theta^*) = \varepsilon + \delta$ for some $\delta > 0$.
+\item Take a two-model class consisting of the incumbent and a candidate that flips every incumbent-correct example. Set $\delta=1-\varepsilon$. The global minimum of $\mathcal{L}$ is at $\theta^*$ with $\mathcal{L}(\theta^*) = 0$ and $\mathrm{NFR}(\theta^*) = \varepsilon + \delta$ for some $\delta > 0$.
 \item For all $\theta$ with $\mathrm{NFR}(\theta) \leq \varepsilon$, we have $\mathcal{L}(\theta) = M$ for some large constant $M$.
 \end{enumerate}
 
@@ -405,7 +380,7 @@ Such instances arise naturally when the accuracy-optimal model happens to have h
 \end{proof}
 
 \begin{remark}
-This theorem explains why penalty-based methods plateau at higher NFR values than constraint-based methods: they cannot guarantee constraint satisfaction, only incentivize it. The penalty strength $\lambda$ that would guarantee feasibility ($\lambda \to \infty$) causes numerical instability and effectively converts the problem to a different objective.
+The result rules out a universal finite penalty across problems with unbounded loss differences. The three empirical penalties use surrogate losses, so this construction does not rank them.
 \end{remark}
 
 \begin{theorem}[Penalty Method Gap Bound]\label{thm:penalty-gap}
@@ -444,56 +419,27 @@ which yields $\mathrm{NFR}(\theta^*_\lambda) \leq \varepsilon + \Delta/\lambda$.
 \end{proof}
 
 \begin{corollary}\label{cor:penalty-lambda}
-To guarantee $\mathrm{NFR}(\theta^*_\lambda) \leq \varepsilon$, the penalty weight must satisfy $\lambda \to \infty$. In practice, penalty methods with finite $\lambda$ achieve at best $\mathrm{NFR} \approx \varepsilon + \Delta/\lambda$, explaining the empirical gap between penalty and constraint methods.
+With $m>0$ incumbent-correct examples and $\varepsilon<1$, the smallest possible positive violation is $d=(\lfloor m\varepsilon\rfloor+1)/m-\varepsilon$. For this fixed problem, any $\lambda>\Delta/d$ forces feasibility by Theorem~\ref{thm:penalty-gap}.
 \end{corollary}
 
 \subsection{NFR Monotonicity Under Interpolation}
 
-Finally, we establish that NFR is monotonic in the interpolation weight, which justifies using binary search for projection.
+For binary logistic regression, monotonicity follows from the linearity of the score in the weights.
 
-\begin{theorem}[NFR Monotonicity for Linear Models]\label{thm:nfr-monotonic}
-Let $f_\theta(x) = \sigma(\theta^\top x)$ for logistic regression with sigmoid $\sigma$. Define $\theta(\alpha) = \alpha \cdot \theta_{\mathrm{inc}} + (1-\alpha) \cdot \theta_{\mathrm{cand}}$. If the incumbent correctly classifies sample $i$ (i.e., $\hat{y}_{\theta_{\mathrm{inc}}}(x_i) = y_i$), then there exists $\alpha_i \in [0,1]$ such that sample $i$ is correctly classified by $\theta(\alpha)$ for all $\alpha \geq \alpha_i$.
-
-Consequently, $\mathrm{NFR}(\theta(\alpha))$ is non-increasing in $\alpha$ on $[0,1]$.
+\begin{theorem}[NFR monotonicity for linear models]\label{thm:nfr-monotonic}
+On a fixed sample the NFR of a binary logistic regression model is nonincreasing as the weight on the incumbent increases.
 \end{theorem}
-
 \begin{proof}
-The logit is linear in $\alpha$:
-\[
-z_\alpha(x) = \theta(\alpha)^\top x = \alpha \cdot \theta_{\mathrm{inc}}^\top x + (1-\alpha) \cdot \theta_{\mathrm{cand}}^\top x
-\]
-
-Let $z_{\mathrm{inc}} = \theta_{\mathrm{inc}}^\top x_i$ and $z_{\mathrm{cand}} = \theta_{\mathrm{cand}}^\top x_i$. Then:
-\[
-z_\alpha(x_i) = z_{\mathrm{cand}} + \alpha (z_{\mathrm{inc}} - z_{\mathrm{cand}})
-\]
-
-\textbf{Case 1:} $y_i = 1$ (positive class). The incumbent is correct, so $z_{\mathrm{inc}} > 0$.
-\begin{itemize}
-\item If $z_{\mathrm{cand}} \geq 0$: Then $z_\alpha(x_i) \geq 0$ for all $\alpha \in [0,1]$, so sample $i$ is always correct. Set $\alpha_i = 0$.
-\item If $z_{\mathrm{cand}} < 0 < z_{\mathrm{inc}}$: Then $z_\alpha$ crosses zero at:
-\[
-\alpha_i = \frac{-z_{\mathrm{cand}}}{z_{\mathrm{inc}} - z_{\mathrm{cand}}} \in (0,1)
-\]
-For $\alpha > \alpha_i$, we have $z_\alpha(x_i) > 0$, so sample $i$ is correctly classified.
-\end{itemize}
-
-\textbf{Case 2:} $y_i = 0$ (negative class). The incumbent is correct, so $z_{\mathrm{inc}} < 0$. By symmetric reasoning, there exists $\alpha_i$ such that $z_\alpha(x_i) < 0$ for all $\alpha \geq \alpha_i$.
-
-\textbf{Aggregation:} Since each sample's contribution to NFR can only transition from 1 (incorrect) to 0 (correct) as $\alpha$ increases past $\alpha_i$, and never from 0 to 1, the sum:
-\[
-\mathrm{NFR}(\theta(\alpha)) = \frac{1}{|\mathcal{C}_{\mathrm{inc}}|} \sum_{i \in \mathcal{C}_{\mathrm{inc}}} \mathbb{I}[\hat{y}_{\theta(\alpha)}(x_i) \neq y_i]
-\]
-is non-increasing in $\alpha$. The feasible region $\{\alpha : \mathrm{NFR}(\theta(\alpha)) \leq \varepsilon\}$ is thus an interval $[\alpha^*, 1]$ for some $\alpha^* \in [0,1]$.
+For each incumbent-correct example the logit is $z(\alpha)=(1-\alpha)z_{\mathrm{cand}}+\alpha z_{\mathrm{inc}}$. Correctness requires $z(\alpha)\geq 0$ for a positive label and $z(\alpha)<0$ for a negative label. Each condition defines an interval containing $\alpha=1$. Moving toward the incumbent can therefore only restore correct classifications. Averaging proves the result.
 \end{proof}
 
-\begin{remark}
-For deep networks with ReLU activations, the proof is more complex due to non-linear composition. The network computes a piecewise linear function of the input, and the interpolated logits are piecewise linear in $\alpha$. While strict monotonicity is not guaranteed (the function may have local plateaus), our empirical results confirm that monotonicity holds in practice for the MLPs we test. This justifies using binary search to find the projection point.
-\end{remark}
-
-\begin{corollary}[Binary Search Correctness]
-Under the conditions of Theorem~\ref{thm:nfr-monotonic}, binary search correctly finds the smallest $\alpha^*$ such that $\mathrm{NFR}(\theta(\alpha^*)) \leq \varepsilon$. The algorithm terminates in $O(\log(1/\delta))$ evaluations for precision $\delta$.
+\begin{corollary}[Binary search]
+If the candidate is infeasible, bisection maintains an infeasible lower and feasible upper endpoint. After $k$ steps the feasible endpoint is within $2^{-k}$ of the infimum feasible weight. A tie at zero can make that infimum infeasible.
 \end{corollary}
+
+\begin{remark}
+For an MLP, even within a fixed ReLU activation pattern, interpolating two layers multiplies two affine functions of $\alpha$. For example, a hidden unit with activation $\alpha$ and output weight $\alpha-1$, plus bias $0.1$, gives a positive logit at both endpoints and a negative logit halfway between. Bisection retains a feasible endpoint but can skip a closer feasible interval.
+\end{remark}
 
 \section{Methods}
 
@@ -546,7 +492,7 @@ For each example $i$, we track the per-example loss from the previous epoch:
 The Confidence Drop penalty encourages the current loss to not exceed the previous loss:
 
 \begin{equation}
-\mathcal{R}_{conf}^{(t)}(\theta) = \sum_{i=1}^n \max(0, \ell(f_\theta(x_i), y_i) - \ell_i^{(t-1)})
+\mathcal{R}_{conf}^{(t)}(\theta) = \frac{1}{n}\sum_{i=1}^n \max(0, \ell(f_\theta(x_i), y_i) - \ell_i^{(t-1)})
 \end{equation}
 
 The complete objective is:
@@ -560,7 +506,7 @@ The complete objective is:
 The Fixed Anchor approach uses the incumbent model's loss as a fixed target on an anchor set. For each example in the anchor set where the incumbent was correct, we penalize when the candidate's loss exceeds the incumbent's loss:
 
 \begin{equation}
-\mathcal{R}_{anchor}(\theta) = \sum_{i \in \mathcal{A}} \max(0, \ell(f_\theta(x_i), y_i) - \ell(f_{\theta_{inc}}(x_i), y_i))
+\mathcal{R}_{anchor}(\theta) = \frac{1}{|\mathcal A|}\sum_{i \in \mathcal{A}} \max(0, \ell(f_\theta(x_i), y_i) - \ell(f_{\theta_{inc}}(x_i), y_i))
 \end{equation}
 
 where $\mathcal{A}$ is the anchor set (examples where the incumbent was correct) and $\theta_{inc}$ are the incumbent model parameters.
@@ -570,14 +516,14 @@ where $\mathcal{A}$ is the anchor set (examples where the incumbent was correct)
 Selective Distillation distills the candidate model to match the incumbent's predictions on examples where the incumbent was correct. Using soft targets from the incumbent:
 
 \begin{equation}
-\mathcal{R}_{distill}(\theta) = \sum_{i \in \mathcal{A}} \text{KL}(p_{inc}(x_i) \| p_\theta(x_i))
+\mathcal{R}_{distill}(\theta) = \frac{1}{|\mathcal A|K}\sum_{i\in\mathcal A} \|p_{inc}(x_i)-p_\theta(x_i)\|_2^2
 \end{equation}
 
-where $p_{inc}(x_i) = f_{\theta_{inc}}(x_i)$ is the incumbent's predicted probability.
+where $p_{inc}(x_i)$ is the incumbent's predicted probability for binary outcomes ($K=1$) or its vector of $K$ class probabilities for multiclass outcomes.
 
 \subsection{Projected Gradient Descent}
 
-Projected GD takes a fundamentally different approach: instead of adding penalties, it enforces the NFR constraint directly. The algorithm initializes from the incumbent and, after each gradient step, projects back to the feasible region where NFR $\leq \varepsilon$:
+Projected GD enforces the NFR constraint directly. The algorithm initializes from the incumbent and, after each training epoch, moves back toward the incumbent if validation NFR exceeds $\varepsilon$. This search along a line need not give the nearest feasible model.
 
 \begin{algorithm}
 \caption{Projected Gradient Descent for NFR Constraint}
@@ -588,7 +534,7 @@ Initialize $\theta^{(0)} \leftarrow \theta_{inc}$\;
     $\theta' \leftarrow \theta^{(t-1)} - \alpha \nabla_\theta \mathcal{L}_{std}(\theta^{(t-1)})$ \tcp*{Gradient step}
     Compute NFR$(\theta')$ on validation set\;
     \If{NFR$(\theta') > \varepsilon$}{
-        Find $\beta^*$ via binary search such that NFR$(\beta^* \theta_{inc} + (1-\beta^*)\theta') = \varepsilon$\;
+        Find $\beta^*$ via binary search such that NFR$(\beta^* \theta_{inc} + (1-\beta^*)\theta') \leq \varepsilon$\;
         $\theta^{(t)} \leftarrow \beta^* \theta_{inc} + (1-\beta^*) \theta'$\;
     }
     \Else{
@@ -597,7 +543,7 @@ Initialize $\theta^{(0)} \leftarrow \theta_{inc}$\;
 }
 \end{algorithm}
 
-This allows the model to explore the full feasible region through iterative projection.
+The validation constraint applies to the observed incumbent-correct validation examples.
 
 \subsection{Backwards Compatible Weight Interpolation (BCWI)}
 
@@ -607,7 +553,7 @@ BCWI is a post-hoc approach that does not modify training. It first trains a can
 \theta_{bcwi} = \alpha \cdot \theta_{inc} + (1-\alpha) \cdot \theta_{cand}
 \end{equation}
 
-Binary search finds the smallest $\alpha$ (closest to the candidate) such that NFR$(\theta_{bcwi}) \leq \varepsilon$. BCWI is simpler than projected GD but restricted to the 1D line segment between incumbent and candidate.
+The implementation searches 101 equally spaced weights and selects the highest validation accuracy among those with validation NFR at most $\varepsilon+0.001$. BCWI is restricted to the line segment between incumbent and candidate.
 
 \subsection{Implementation Details}
 
@@ -637,11 +583,11 @@ $t \leftarrow 0$\;
 
 \subsection{Datasets}
 
-We evaluate all methods on 81 datasets from the OpenML-CC18 benchmark suite \citep{bischl2021openml}, including both binary and multiclass classification tasks. Table~\ref{tab:datasets} shows representative datasets spanning different scales and domains.
+We evaluate all methods on \nDatasets{} OpenML datasets, 59 of which belong to the OpenML-CC18 benchmark suite \citep{bischl2021openml}, including both binary and multiclass classification tasks. Table~\ref{tab:datasets} shows representative datasets spanning different scales and domains.
 
 \begin{table}[!htb]
 \centering
-\caption{Representative Dataset Statistics (81 total from OpenML-CC18)}
+\caption{Representative Dataset Statistics (\nDatasets{} total from OpenML)}
 \label{tab:datasets}
 \begin{tabular}{lrrrl}
 \toprule
@@ -663,163 +609,72 @@ We evaluate two model architectures: (1) a multi-layer perceptron (MLP) with two
 
 \subsection{Experimental Protocol}
 
-For each of the 81 datasets and 2 model types, we run 10 random train/validation/test splits, yielding 54,120 total training runs. Each split:
+For each dataset and model, we run ten repetitions. Within a dataset the original train and holdout sets stay fixed. Each repetition resamples the old training subset and partitions the holdout into anchor, validation, and test sets. We have \nRecords{} distinct evaluations across 33 configurations after removing 660 identical records for pc4, which appeared twice under OpenML ID 1049. Each repetition:
 \begin{enumerate}
 \item Trains an \emph{incumbent} model on the ``old'' subset (1/3 of training data)
 \item Trains a \emph{candidate} model on the full training data using each method
 \item Evaluates on a held-out test set
 \end{enumerate}
 
-For penalty-based methods (confidence drop, fixed anchor, selective distillation), we sweep penalty strength $\lambda \in \{0.0, 0.5, 1.0, 2.0, 4.0, 8.0\}$ with 10 warmup epochs. For constraint-based methods (projected GD, BCWI), we sweep NFR targets $\varepsilon \in \{0.0, 0.005, 0.01, 0.015, 0.02, 0.025, 0.03\}$.
+After a ten-epoch warmup, the penalty methods use $\lambda \in \{0.0, 0.5, 1.0, 2.0, 4.0, 8.0\}$.
+
+For constraint-based methods (projected GD, BCWI), we sweep NFR targets from 0 to 0.03 in steps of 0.005.
 
 \subsection{Evaluation Metrics}
 
 We measure:
 \begin{itemize}
-\item \textbf{Negative Flip Rate (NFR)}: Fraction of examples where incumbent was correct but candidate is incorrect
-\item \textbf{Accuracy}: Classification accuracy on held-out test set
-\item \textbf{Combined Score}: Accuracy $- \lambda \times$ NFR, which balances accuracy against regression prevention
+\item \textbf{Negative Flip Rate (NFR)}: fraction of incumbent-correct test examples the candidate misclassifies
+\item \textbf{Accuracy}: classification accuracy on the test set
 \end{itemize}
 
-We use $\lambda = 2$ as the primary combined score metric, which penalizes NFR twice as heavily as accuracy gains. We also report Pareto win rates (fraction of dataset-model pairs where a method lies on the Pareto frontier).
+For each dataset--model pair, we average each setting across repetitions. A method is on the Pareto frontier if any setting is undominated. A free win requires a single setting with both higher accuracy and lower NFR than baseline. Average relative NFR reductions exclude \zeroBaseline{} pairs where baseline NFR is zero. We measure accuracy change at the lowest NFR, breaking ties by higher accuracy. The hypervolume is the area dominated by a method's settings relative to NFR one and accuracy zero.
+
+For rankings, we minimize NFR subject to mean accuracy at least baseline minus one percentage point. Ties receive average ranks, with methods missing the floor tied at the bottom. Every method tied for first receives a win. These comparisons use the test outcomes to select among six settings for each penalty and seven for each constraint method. They describe what was attainable in this sweep. A prospective comparison would select on validation data and report performance on untouched examples.
 
 \subsection{Results}
 
-Table~\ref{tab:summary} provides a comprehensive summary of all methods across the 81 datasets, including Pareto frontier membership, rankings, and hypervolume indicators.
+\input{../tabs/summary}
+\input{../tabs/pareto_frontier}
+\input{../tabs/rankings}
+\input{../tabs/matched_accuracy}
 
-\begin{table}[!htb]
-\centering
-\caption{Benchmark Summary (81 datasets $\times$ 2 models)}
-\label{tab:summary}
-\begin{tabular}{lccccccc}
-\toprule
-Method & Frontier & Free Wins & $\Delta$NFR & $\Delta$Acc & Avg Rank & \#1 Wins & Hypervolume \\
-\midrule
-Projected GD & 78/81 & 20 & +80\% & -2.2\% & 2.49 & 42 & 0.7835 \\
-BCWI & 46/81 & 5 & +73\% & -2.9\% & 3.83 & 10 & 0.7681 \\
-Fixed Anchor & 45/81 & 18 & +30\% & -0.8\% & 2.81 & 16 & 0.7550 \\
-Selective Distill & 33/81 & 37 & +24\% & -0.1\% & 3.12 & 11 & 0.7527 \\
-Confidence Drop & 18/81 & 37 & +8\% & -0.1\% & 3.96 & 1 & 0.7398 \\
-Baseline (ERM) & 10/81 & 0 & +0\% & +0.0\% & 4.78 & 1 & 0.7360 \\
-\bottomrule
-\end{tabular}
-\end{table}
+Table~\ref{tab:summary} compares all \nPairs{} pairs. Projected GD appears on the frontier most often (Table~\ref{tab:pareto-frontier}) and has the best average rank (Table~\ref{tab:rankings}). The accuracy floor matters. Projected GD qualifies on \eligiblePgd{} pairs, BCWI on \eligibleBcwi{} and Fixed Anchor on \eligibleAnchor{}. Table~\ref{tab:matched} compares the methods on the \nCommon{} pairs where all six qualify.
 
-Table~\ref{tab:pareto} shows the Pareto frontier membership for each method---how often each method appears on the Pareto frontier (the set of non-dominated accuracy-NFR trade-offs) across all datasets.
-
-\begin{table}[!htb]
-\centering
-\caption{Pareto Frontier Membership (81 datasets $\times$ 2 models)}
-\label{tab:pareto}
-\begin{tabular}{lcc}
-\toprule
-Method & Appearances & Rate \\
-\midrule
-Projected GD & 78/81 & 96\% \\
-BCWI & 46/81 & 57\% \\
-Fixed Anchor & 45/81 & 56\% \\
-Selective Distill & 33/81 & 41\% \\
-Confidence Drop & 18/81 & 22\% \\
-Baseline (ERM) & 10/81 & 12\% \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-Table~\ref{tab:rankings} shows method rankings based on achieving the lowest NFR while maintaining accuracy within 1\% of baseline.
-
-\begin{table}[!htb]
-\centering
-\caption{Method Rankings (81 datasets $\times$ 2 models)}
-\label{tab:rankings}
-\begin{tabular}{lcc}
-\toprule
-Method & Avg Rank & \#1 Wins \\
-\midrule
-Projected GD & 2.49 & 42 \\
-Fixed Anchor & 2.81 & 16 \\
-Selective Distill & 3.12 & 11 \\
-BCWI & 3.83 & 10 \\
-Confidence Drop & 3.96 & 1 \\
-Baseline (ERM) & 4.78 & 1 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-Figure \ref{fig:pareto} shows representative Pareto frontiers across selected datasets.
+Keeping the incumbent gives zero negative flips. Its accuracy meets the floor on \nKeep{} of \nPairs{} pairs and falls short on \nMiss{}. To recover incumbent accuracy $a$ on each split, let $p$ be the fraction of incumbent errors the candidate corrects. Candidate accuracy is $a(1-\mathrm{NFR})+(1-a)p$. We solve for $a$ and check the identity across all settings. On \nUnknownSplits{} splits every candidate is perfect with $p=1$. Bounding $a$ between zero and one on those splits leaves \nUnknown{} pairs unclassified. Of the \nCommon{} common pairs, \nRequired{} require an update to reach the floor.
 
 \begin{figure}[!htb]
 \centering
 \includegraphics[width=\textwidth]{../figs/figure1_representative.pdf}
-\caption{Pareto frontiers (Error Rate vs NFR) for representative CC18 datasets. Constraint-based methods (Projected GD, BCWI) consistently achieve lower NFR at matched accuracy compared to penalty-based methods.}
+\caption{Error rate and NFR in four dataset--model pairs. Each point shows the mean test rates for one setting across ten repetitions. Coincident settings overlap. Scales vary by panel. Lower values on both axes are preferable.}
 \label{fig:pareto}
 \end{figure}
 
-Key observations:
-
-\begin{itemize}
-\item Projected GD appears on the Pareto frontier in 96\% of datasets (78/81) and achieves the most \#1 wins (42)
-\item Projected GD has the best average rank (2.49) among all methods
-\item Constraint-based methods (Projected GD, BCWI) achieve substantial NFR improvement (+80\% and +73\% respectively) over baseline
-\item Penalty-based methods (Selective Distill, Confidence Drop) achieve more ``free wins'' (37 each) but much smaller NFR reductions
-\item Baseline appears on the frontier in only 12\% of datasets, confirming that model regression is a real problem worth addressing
-\end{itemize}
-
 \section{Discussion}
 
-\subsection{Why Projected GD Outperforms BCWI}
+\subsection{Projected GD and BCWI}
 
-Projected GD appears on the Pareto frontier in 96\% of datasets (78/81) compared to 57\% for BCWI. The key difference lies in the feasible regions they explore:
+Projected GD appears on the Pareto frontier for \frontPgd{} pairs compared with \frontBcwi{} for BCWI. Projected GD starts from the incumbent and trains for 100 epochs. The other methods start from random weights and train for 50 epochs. The comparison therefore includes differences in initialization and training time as well as the update rule.
 
-\begin{itemize}
-\item \textbf{BCWI} is restricted to the 1D line segment between incumbent weights $\theta_{inc}$ and candidate weights $\theta_{cand}$. The optimal point on this line may not achieve the best accuracy-NFR trade-off.
-\item \textbf{Projected GD} explores the full feasible region through iterative projection. Each epoch takes a gradient step toward lower loss, then projects back to NFR $\leq \varepsilon$ if needed. This allows the model to find paths through weight space that BCWI cannot reach.
-\end{itemize}
+\subsection{Free wins}
 
-Both methods achieve substantial NFR improvements (+80\% for Projected GD, +73\% for BCWI), but Projected GD achieves more \#1 wins (42 vs 10) by finding better trade-offs.
-
-\subsection{Why Penalty Methods Achieve More Free Wins}
-
-Interestingly, penalty-based methods (Selective Distill, Confidence Drop) achieve more ``free wins'' (37 each) than constraint-based methods (20 for Projected GD, 5 for BCWI). A free win occurs when a method beats baseline on both NFR and accuracy simultaneously.
-
-This happens because penalty methods act as regularizers that can improve generalization while also reducing forgetting. Constraint-based methods focus solely on the NFR constraint, sometimes sacrificing accuracy to meet strict NFR targets. This suggests a trade-off: constraint-based methods excel at achieving low NFR when needed, while penalty methods may be preferable when small improvements on both dimensions are acceptable.
-
-\subsection{When to Use Each Method}
-
-\begin{itemize}
-\item \textbf{Projected GD}: Best for new model training when the NFR constraint is critical. Requires knowing the target NFR upfront.
-\item \textbf{BCWI}: Simpler, good for retrofitting existing models. No retraining needed---just interpolate post-hoc.
-\item \textbf{Penalty methods}: Useful when the NFR target is unknown a priori, but expect limited NFR reduction.
-\end{itemize}
+Fixed Anchor achieves the most free wins (\freeAnchor{}). A method with more settings has more opportunities to record a free win. Moreover, the zero-penalty settings differ from the baseline in random seed. A free win need not be due to the penalty.
 
 \subsection{Limitations}
 
 \begin{enumerate}
-\item \textbf{Interpolation assumption}: Both projected GD and BCWI assume NFR is monotonic in the interpolation weight. This holds exactly for logistic regression (Theorem~\ref{thm:nfr-monotonic}) and empirically for MLPs, but is not guaranteed for all architectures.
+\item \textbf{Interpolation assumption}: Theorem~\ref{thm:nfr-monotonic} justifies bisection for binary logistic regression. An MLP can have disconnected feasible intervals.
 \item \textbf{Architecture scope}: We evaluate MLPs and logistic regression; results may differ for other architectures (CNNs, transformers).
-\item \textbf{Dataset scope}: While we evaluate 81 OpenML-CC18 datasets, these are primarily tabular; image and text domains may exhibit different behavior.
+\item \textbf{Dataset scope}: While we evaluate \nDatasets{} OpenML datasets, these are primarily tabular; image and text domains may exhibit different behavior.
 \end{enumerate}
 
 \section{Conclusion}
 
 We have systematically compared six methods for preventing model regression: three penalty-based approaches (confidence drop, fixed anchor, selective distillation), two constraint-based approaches (projected gradient descent, backwards compatible weight interpolation), and a standard baseline.
 
-Our comprehensive evaluation across 81 OpenML-CC18 datasets (binary and multiclass) with 2 model types (MLP, logistic regression) and 10 random splits each (54,120 total training runs) yields clear conclusions:
+On the \nRequired{} common pairs where the incumbent misses the accuracy floor, projected GD and BCWI reach median test NFRs of \requiredPgd{} and \requiredBcwi{}, respectively. Fixed Anchor reaches \requiredAnchor{} and meets the floor on more pairs overall.
 
-\begin{enumerate}
-\item \textbf{Projected GD dominates on Pareto frontier membership.} It appears on the Pareto frontier in 96\% of datasets (78/81) and achieves the most \#1 wins (42) with the best average rank (2.49).
-
-\item \textbf{Constraint-based methods achieve larger NFR reductions.} Projected GD and BCWI achieve +80\% and +73\% NFR improvement over baseline, compared to +8--30\% for penalty methods.
-
-\item \textbf{Penalty methods achieve more ``free wins.''} Selective Distill and Confidence Drop each achieve 37 free wins (improvements on both NFR and accuracy), suggesting they work well as regularizers.
-
-\item \textbf{Baseline rarely wins.} The baseline appears on the frontier in only 12\% of datasets, confirming that model regression is a real problem worth addressing.
-\end{enumerate}
-
-For practitioners, we recommend projected GD when NFR constraints are critical and the target is known upfront, Fixed Anchor when both accuracy and NFR improvements are desired, and BCWI when simplicity and retrofitting existing models are priorities.
-
-This work establishes that treating NFR as a hard constraint during training is more effective than penalty-based regularization for achieving low NFR, while penalty-based methods may be preferable when seeking balanced improvements. As ML systems become increasingly embedded in production pipelines where backwards compatibility matters, these findings provide practical guidance for preventing model regression.
-
-
+The validation budget does not guarantee the same performance on new examples. At a target of zero, projected GD records zero negative test flips in \zeroPgd\% of runs and BCWI in \zeroBcwi\%. Of these, \noChangePgd{} of \noLossPgd{} projected GD runs and \noChangeBcwi{} of \noLossBcwi{} BCWI runs also correct no incumbent errors. Practitioners should check both the accuracy loss and the flip rate on independent data before adopting an update.
 
 \bibliographystyle{apalike}
 \bibliography{forget}

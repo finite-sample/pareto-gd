@@ -23,7 +23,6 @@ import numpy as np
 import pandas as pd
 
 from forgetting_pilot import (
-    Metrics,
     bcwi_select,
     evaluate_candidate,
     fit_baseline_epochs,
@@ -37,7 +36,7 @@ from forgetting_pilot import (
     transform_data,
 )
 
-from datasets import BenchmarkDataset, load_dataset, list_datasets
+from datasets import load_dataset, list_datasets
 
 
 LAMBDAS_TRAIN = [0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0]

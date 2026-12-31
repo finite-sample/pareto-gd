@@ -211,3 +211,8 @@ ms/forget.aux
 ms/forget.bbl
 ms/forget.blg
 ms/forget.out
+
+# Manuscript build
+ms/*.fdb_latexmk
+ms/*.fls
+!figs/figure1_representative.pdf

@@ -1,17 +1,19 @@
 \begin{table*}[t]
 \centering
-\caption{Benchmark Summary (81 datasets)}
+\caption{Benchmark summary for 162 dataset--model pairs. $\Delta$NFR is the mean relative reduction from nonzero baselines. $\Delta$Acc is the mean change in percentage points. Both use the lowest-NFR setting. Equal ranks share first-place wins.}
 \label{tab:summary}
+\resizebox{\linewidth}{!}{%
 \begin{tabular}{lccccccc}
 \toprule
-Method & Frontier & Free Wins & $\Delta$NFR & $\Delta$Acc & Avg Rank & \#1 Wins & Hypervolume \\
+Method & Frontier & Free Wins & $\Delta$NFR & $\Delta$Acc (pp) & Avg Rank & \#1 Wins & Hypervolume \\
 \midrule
-Projected GD & 78/81 & 20 & +80% & -2.2\% & 2.49 & 42 & 0.7835 \\
-BCWI & 46/81 & 5 & +73% & -2.9\% & 3.83 & 10 & 0.7681 \\
-Fixed Anchor & 45/81 & 18 & +30% & -0.8\% & 2.81 & 16 & 0.7550 \\
-Selective Distill & 33/81 & 37 & +24% & -0.1\% & 3.12 & 11 & 0.7527 \\
-Confidence Drop & 18/81 & 37 & +8% & -0.1\% & 3.96 & 1 & 0.7398 \\
-Baseline (ERM) & 10/81 & 0 & +0% & +0.0\% & 4.78 & 1 & 0.7360 \\
+Projected GD & 143/162 & 72 & +72\% & -2.2 & 2.74 & 82 & 0.7839 \\
+Fixed Anchor & 89/162 & 95 & +32\% & -0.7 & 2.78 & 41 & 0.7593 \\
+BCWI & 85/162 & 30 & +66\% & -2.9 & 3.79 & 20 & 0.7686 \\
+Selective Distill & 73/162 & 89 & +24\% & +0.0 & 3.22 & 31 & 0.7570 \\
+Confidence Drop & 54/162 & 84 & +12\% & -0.1 & 3.81 & 16 & 0.7471 \\
+Baseline (ERM) & 20/162 & 0 & +0\% & +0.0 & 4.65 & 11 & 0.7402 \\
 \bottomrule
 \end{tabular}
+}
 \end{table*}
